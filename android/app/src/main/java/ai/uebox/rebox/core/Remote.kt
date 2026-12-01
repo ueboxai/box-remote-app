@@ -67,6 +67,36 @@ data class ChatState(
     val liveParts: List<TimelineItem> = emptyList(),
 )
 
+/** 跑完还没从电脑读回来的那条回复，id 用这个开头 */
+const val LIVE_PREFIX = "live-"
+
+/**
+ * 这一轮结束：把正在显示的内容留成一条临时回复，不让它先消失、过一会儿再整段冒出来。
+ * 盘上那条读回来时整个换掉。
+ */
+private fun ChatState.settled(): ChatState {
+    if (!running && liveParts.isEmpty()) return this
+    val text = liveParts.filter { it.kind == "text" }.joinToString("") { it.text.orEmpty() }
+    val keep = text.isNotBlank() || liveTools.isNotEmpty()
+    return copy(
+        running = false,
+        messages = if (keep) {
+            messages + ChatMessage(
+                id = LIVE_PREFIX + System.nanoTime(),
+                role = "assistant",
+                text = text,
+                tools = liveTools,
+                timeline = if (liveParts.any { it.kind == "steer" }) liveParts else emptyList(),
+            )
+        } else {
+            messages
+        },
+        liveText = "",
+        liveTools = emptyList(),
+        liveParts = emptyList(),
+    )
+}
+
 private fun List<TimelineItem>.appendText(text: String): List<TimelineItem> {
     if (text.isEmpty()) return this
     val last = lastOrNull()
@@ -266,13 +296,23 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     private fun stateOf(chatId: String): MutableStateFlow<ChatState> =
         synchronized(chatStates) { chatStates.getOrPut(chatId) { MutableStateFlow(ChatState()) } }
 
-    fun loadChat(chatId: String) {
+    fun loadChat(chatId: String, attempt: Int = 0) {
         val api = api ?: return
         scope.launch {
             try {
                 val detail = api.chat(chatId)
                 val last = detail.messages.lastOrNull()
                 val typing = last?.status == "typing"
+                val current = stateOf(chatId).value
+                // 这一轮已经跑完、手机上留着临时回复，可盘上还是跑到一半的那份（电脑每 2 秒才落一次盘）：
+                // 先不换，过一会儿再读，免得刚显示完的内容又缩回去
+                if (current.messages.lastOrNull()?.id?.startsWith(LIVE_PREFIX) == true &&
+                    !current.running && (typing || last?.role != "assistant") && attempt < 4
+                ) {
+                    delay(1_500)
+                    loadChat(chatId, attempt + 1)
+                    return@launch
+                }
                 stateOf(chatId).update {
                     it.copy(
                         loaded = true,
@@ -649,12 +689,12 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                 _alerts.tryEmit(Alert.Settled(chatId, id))
             }
             "done", "stopped", "error" -> {
-                state.update { it.copy(pending = emptyList()) }
+                state.update { it.settled().copy(pending = emptyList()) }
                 _alerts.tryEmit(Alert.Finished(chatId, failed = event.type == "error", message = event.message))
                 scheduleReload(chatId)
             }
             "released" -> {
-                state.update { it.copy(running = false) }
+                state.update { it.settled() }
                 markRunning(chatId, false)
                 scheduleReload(chatId)
             }

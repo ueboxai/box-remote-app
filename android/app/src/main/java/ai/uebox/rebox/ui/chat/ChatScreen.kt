@@ -1,5 +1,7 @@
 package ai.uebox.rebox.ui.chat
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.mutableIntStateOf
 import android.net.Uri
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.animation.animateContentSize
@@ -258,7 +260,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
 
     // 有新内容就滚到底（列表是倒序的，0 就是最底下）
     val itemCount = state.messages.size + state.pending.size + if (state.running) 1 else 0
-    LaunchedEffect(itemCount, state.liveText.length / 80) {
+    LaunchedEffect(itemCount) {
         if (listState.firstVisibleItemIndex <= 2) listState.animateScrollToItem(0)
     }
     LaunchedEffect(toast) {
@@ -681,7 +683,7 @@ private fun MessageItem(
             if (message.text.isNotBlank()) {
                 Row(Modifier.padding(top = 4.dp)) {
                     SmallAction(RbIcons.Copy, stringResource(R.string.msg_copy)) { actions.copy(message.text) }
-                    actions.regenerate?.let { regenerate ->
+                    actions.regenerate?.takeUnless { message.id.startsWith(ai.uebox.rebox.core.LIVE_PREFIX) }?.let { regenerate ->
                         SmallAction(RbIcons.Retry, stringResource(R.string.msg_regenerate)) { regenerate(message) }
                     }
                 }
@@ -823,9 +825,20 @@ private fun LiveBlock(parts: List<TimelineItem>, modifier: Modifier = Modifier) 
         animationSpec = infiniteRepeatable(tween(530, easing = LinearEasing), RepeatMode.Reverse),
         label = "caretAlpha",
     )
-    val last = parts.lastOrNull()
+    // 电脑那边的正文是一阵一阵到的：按稳定的节奏往外放，落后多了就放快些，不再一跳一大段
+    val total = parts.sumOf { if (it.kind == "text") it.text.orEmpty().length else 0 }
+    var shown by remember { mutableIntStateOf(total) }
+    LaunchedEffect(total) {
+        if (total < shown) shown = total
+        while (shown < total) {
+            shown = minOf(total, shown + maxOf(1, (total - shown) / 6))
+            delay(32)
+        }
+    }
+    val visible = remember(parts, shown) { parts.revealed(shown) }
+    val last = visible.lastOrNull()
     Column(modifier.fillMaxWidth()) {
-        if (parts.isNotEmpty()) Timeline(parts, caretAlpha = if (last?.kind == "text") caret.value else null)
+        if (visible.isNotEmpty()) Timeline(visible, caretAlpha = if (last?.kind == "text") caret.value else null)
         // 最后一步不是正文时，说一下现在在干什么
         if (last?.kind != "text") {
             Row(
@@ -843,6 +856,27 @@ private fun LiveBlock(parts: List<TimelineItem>, modifier: Modifier = Modifier) 
             }
         }
     }
+}
+
+/** 只放出前 [chars] 个正文字符；正文没放完时，后面的工具和插话也先不画 */
+private fun List<TimelineItem>.revealed(chars: Int): List<TimelineItem> {
+    var left = chars
+    val out = mutableListOf<TimelineItem>()
+    for (item in this) {
+        if (item.kind != "text") {
+            out += item
+            continue
+        }
+        val text = item.text.orEmpty()
+        if (text.length <= left) {
+            out += item
+            left -= text.length
+        } else {
+            if (left > 0) out += item.copy(text = text.take(left))
+            break
+        }
+    }
+    return out
 }
 
 /** 按时间线画一条回复：相邻的工具并成一排，正文走 Markdown，插话是靠右的描边气泡 */
