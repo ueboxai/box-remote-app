@@ -14,3 +14,11 @@ services:
       RELAY_AUTH_URL: ${RELAY_AUTH_URL:-}
       RELAY_AUTH_FIELD: ${RELAY_AUTH_FIELD:-}
       RELAY_AUTH_ALLOW: ${RELAY_AUTH_ALLOW:-}
+      RELAY_FREE: ${RELAY_FREE:-1}
+      RELAY_LIMITS: ${RELAY_LIMITS:-}
+    volumes:
+      # Monthly traffic per account
+      - relay-data:/app/data
+
+volumes:
+  relay-data:
