@@ -2,6 +2,7 @@ package ai.uebox.rebox.core
 
 import ai.uebox.rebox.data.ChatMessage
 import ai.uebox.rebox.data.ChatSettings
+import ai.uebox.rebox.data.TimelineItem
 import ai.uebox.rebox.data.ModelRef
 import ai.uebox.rebox.data.ProjectRef
 import ai.uebox.rebox.data.RemoteOptions
@@ -57,9 +58,15 @@ data class ChatState(
     val error: String? = null,
     /** 这条对话此刻的模型、审批档位等；还没取到是 null */
     val settings: ChatSettings? = null,
-    /** 这一轮跑着时手机插进去的话，跑完重新拉消息时并进正文 */
-    val liveSteers: List<String> = emptyList(),
+    /** 正在跑的这一轮按发生顺序：正文、工具、插话。插话要画在它发生的地方 */
+    val liveParts: List<TimelineItem> = emptyList(),
 )
+
+private fun List<TimelineItem>.appendText(text: String): List<TimelineItem> {
+    if (text.isEmpty()) return this
+    val last = lastOrNull()
+    return if (last?.kind == "text") dropLast(1) + last.copy(text = last.text.orEmpty() + text) else this + TimelineItem("text", text)
+}
 
 /** 后台时要弹的提醒 */
 sealed interface Alert {
@@ -266,7 +273,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                         running = typing,
                         liveText = if (typing) it.liveText else "",
                         liveTools = if (typing) it.liveTools else emptyList(),
-                        liveSteers = if (typing) it.liveSteers else emptyList(),
+                        liveParts = if (typing) it.liveParts else emptyList(),
                         error = null,
                     )
                 }
@@ -281,14 +288,16 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
 
     /** 回 null 表示成功，否则是错误码 */
     suspend fun send(chatId: String, text: String): String? = act {
-        it.send(chatId, text)
+        val steered = it.send(chatId, text)
         stateOf(chatId).update { state ->
-            if (state.running) return@update state.copy(liveSteers = state.liveSteers + text)
+            // 电脑说插进去了：画在这一轮里此刻的位置。否则就是新的一轮
+            if (steered) return@update state.copy(running = true, liveParts = state.liveParts + TimelineItem("steer", text))
             state.copy(
                 messages = state.messages + ChatMessage(id = "local-${System.nanoTime()}", role = "user", text = text),
                 running = true,
                 liveText = "",
                 liveTools = emptyList(),
+                liveParts = emptyList(),
             )
         }
     }
@@ -498,11 +507,17 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         val state = stateOf(chatId)
         when (event.type) {
             "started" -> {
-                state.update { it.copy(running = true, liveText = "", liveTools = emptyList(), liveSteers = emptyList()) }
+                state.update { it.copy(running = true, liveText = "", liveTools = emptyList(), liveParts = emptyList()) }
                 markRunning(chatId, true)
             }
-            "text" -> state.update { it.copy(running = true, liveText = it.liveText + event.text.orEmpty()) }
-            "tool" -> state.update { it.copy(running = true, liveTools = it.liveTools + event.toolName.orEmpty()) }
+            "text" -> state.update {
+                val text = event.text.orEmpty()
+                it.copy(running = true, liveText = it.liveText + text, liveParts = it.liveParts.appendText(text))
+            }
+            "tool" -> state.update {
+                val name = event.toolName.orEmpty()
+                it.copy(running = true, liveTools = it.liveTools + name, liveParts = it.liveParts + TimelineItem("tool", name = name))
+            }
             "approval" -> {
                 state.update { it.copy(pending = it.pending.filterNot { p -> p.toolCallId == event.toolCallId } + event) }
                 _alerts.tryEmit(Alert.Approval(chatId, event))

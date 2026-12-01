@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.dp
 private enum class Sheet { Model, Thinking, Approval, Project }
 
 /**
- * 输入框左边的设置按钮：模型、思考强度、审批档位，新对话还有项目。平时只占一个小图标，
+ * 对话页顶栏右边的设置按钮：模型、思考强度、审批档位，新对话还有项目。平时只占一个小图标，
  * 点开从底部拉出面板，先列出各项当前值，点一项再选。开着完全访问时按钮是琥珀色，风险一直看得见。
  *
  * `thinking` 为 null 时不列思考那一项（新对话还没有设置可查）。项目只在 [showProject] 时列。
@@ -90,9 +90,9 @@ fun ChatSettingsButton(
 
     Box(
         modifier
-            .size(44.dp)
+            .size(40.dp)
             .clip(CircleShape)
-            .background(if (yolo) colors.warningTint else colors.raised)
+            .background(if (yolo) colors.warningTint else androidx.compose.ui.graphics.Color.Transparent)
             .pressable {
                 page = null
                 open = true
@@ -103,7 +103,7 @@ fun ChatSettingsButton(
             RbIcons.Sliders,
             stringResource(R.string.chat_settings),
             Modifier.size(20.dp),
-            tint = if (yolo) colors.warning else colors.textSecondary,
+            tint = if (yolo) colors.warning else colors.text,
         )
     }
 

@@ -50,11 +50,23 @@ data class ChatMessage(
     val text: String = "",
     val tools: List<String> = emptyList(),
     val media: List<MediaRef> = emptyList(),
+    /** 有插话的回复才有：正文、工具、插话按发生顺序 */
+    val timeline: List<TimelineItem> = emptyList(),
     val status: String? = null,
     val outcome: String? = null,
 ) {
     val isUser: Boolean get() = role == "user"
 }
+
+/** 回复时间线上的一项：`text`（正文）、`tool`（工具名在 [name]）、`steer`（用户插进来的话） */
+@Serializable
+data class TimelineItem(val kind: String, val text: String? = null, val name: String? = null)
+
+@Serializable
+data class SendResult(val ok: Boolean = true, val data: SendData? = null)
+
+@Serializable
+data class SendData(val steered: Boolean = false)
 
 @Serializable
 data class ModelRef(val providerId: String, val modelId: String)

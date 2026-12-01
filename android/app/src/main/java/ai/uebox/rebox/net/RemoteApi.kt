@@ -6,6 +6,7 @@ import ai.uebox.rebox.data.HostInfo
 import ai.uebox.rebox.data.ModelRef
 import ai.uebox.rebox.data.ProjectRef
 import ai.uebox.rebox.data.RemoteOptions
+import ai.uebox.rebox.data.SendResult
 import ai.uebox.rebox.data.ChatsResponse
 import ai.uebox.rebox.data.ErrorBody
 import ai.uebox.rebox.data.NewChatResponse
@@ -128,8 +129,10 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         return result.bytes?.takeIf { result.status in 200..299 }
     }
 
-    suspend fun send(chatId: String, text: String) {
-        call("POST", "/rc/chats/${enc(chatId)}/send", buildJsonObject { put("text", text) }.toString())
+    /** 回 true 表示电脑把它插进了正在跑的那一轮 */
+    suspend fun send(chatId: String, text: String): Boolean {
+        val body = call("POST", "/rc/chats/${enc(chatId)}/send", buildJsonObject { put("text", text) }.toString())
+        return runCatching { json.decodeFromString<SendResult>(body).data?.steered == true }.getOrDefault(false)
     }
 
     suspend fun stop(chatId: String) {

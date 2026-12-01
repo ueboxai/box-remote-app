@@ -6,6 +6,7 @@ import ai.uebox.rebox.core.ChatState
 import ai.uebox.rebox.core.LinkState
 import ai.uebox.rebox.data.ChatMessage
 import ai.uebox.rebox.data.ModelRef
+import ai.uebox.rebox.data.TimelineItem
 import ai.uebox.rebox.data.ProjectRef
 import ai.uebox.rebox.data.RunEvent
 import ai.uebox.rebox.ui.components.BrandMark
@@ -172,6 +173,46 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         }
     }
 
+    // 对话设置（模型、思考、审批，新对话还有项目）放在顶栏右边
+        val opts = options
+        val settings = state.settings
+        val settingsButton: (@Composable () -> Unit)? = if (canOperate && opts != null && (chatId == null || settings != null)) {
+            {
+            ChatSettingsButton(
+                options = opts,
+                model = if (chatId == null) draftModel ?: opts.defaultModel else settings?.model,
+                approvalMode = if (chatId == null) draftApproval ?: opts.defaultApprovalMode else settings!!.approvalMode,
+                thinking = settings?.thinkingLevel,
+                thinkingLevels = settings?.thinkingLevels ?: emptyList(),
+                showProject = chatId == null,
+                project = draftProject,
+                onModel = { model ->
+                    if (chatId == null) {
+                        draftModel = model
+                    } else {
+                        scope.launch {
+                            val error = remote.setSettings(chatId, model = model)
+                            if (error == "busy") toast = errSettingsBusy else describe(error)?.let { toast = it }
+                        }
+                    }
+                },
+                onThinking = { level ->
+                    chatId?.let { id -> scope.launch { describe(remote.setSettings(id, thinkingLevel = level))?.let { toast = it } } }
+                },
+                onApproval = { mode ->
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    if (chatId == null) {
+                        draftApproval = mode
+                    } else {
+                        scope.launch { describe(remote.setSettings(chatId, approvalMode = mode))?.let { toast = it } }
+                    }
+                },
+                onProject = { draftProject = it },
+            )
+            }
+        } else {
+            null
+        }
     Column(
         Modifier
             .fillMaxSize()
@@ -202,6 +243,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                     exit = fadeOut() + shrinkVertically(),
                 ) { LinkBadge(link) }
             }
+            settingsButton?.invoke()
         }
         // 内容滚到顶栏底下时出一条细线
         val scrolledUnder by remember { derivedStateOf { listState.canScrollForward } }
@@ -243,7 +285,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 }
                 if (state.running) {
                     item(key = "live") {
-                        LiveBlock(state.liveText, state.liveTools, state.liveSteers, Modifier.animateItem())
+                        LiveBlock(state.liveParts, Modifier.animateItem())
                     }
                 }
                 items(state.messages.reversed(), key = { it.id }) { message ->
@@ -307,48 +349,8 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         }
 
         if (canOperate) {
-            val opts = options
-            val settings = state.settings
-            val settingsButton: (@Composable () -> Unit)? = if (opts != null && (chatId == null || settings != null)) {
-                {
-                ChatSettingsButton(
-                    options = opts,
-                    model = if (chatId == null) draftModel ?: opts.defaultModel else settings?.model,
-                    approvalMode = if (chatId == null) draftApproval ?: opts.defaultApprovalMode else settings!!.approvalMode,
-                    thinking = settings?.thinkingLevel,
-                    thinkingLevels = settings?.thinkingLevels ?: emptyList(),
-                    showProject = chatId == null,
-                    project = draftProject,
-                    onModel = { model ->
-                        if (chatId == null) {
-                            draftModel = model
-                        } else {
-                            scope.launch {
-                                val error = remote.setSettings(chatId, model = model)
-                                if (error == "busy") toast = errSettingsBusy else describe(error)?.let { toast = it }
-                            }
-                        }
-                    },
-                    onThinking = { level ->
-                        chatId?.let { id -> scope.launch { describe(remote.setSettings(id, thinkingLevel = level))?.let { toast = it } } }
-                    },
-                    onApproval = { mode ->
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        if (chatId == null) {
-                            draftApproval = mode
-                        } else {
-                            scope.launch { describe(remote.setSettings(chatId, approvalMode = mode))?.let { toast = it } }
-                        }
-                    },
-                    onProject = { draftProject = it },
-                )
-                }
-            } else {
-                null
-            }
             Composer(
                 value = draft,
-                leading = settingsButton,
                 onValueChange = { draft = it },
                 running = state.running && chatId != null,
                 sending = sending,
@@ -393,8 +395,12 @@ private fun MessageItem(message: ChatMessage, chatId: String?, modifier: Modifie
         }
     } else {
         Column(modifier.fillMaxWidth()) {
-            ToolRow(message.tools)
-            if (message.text.isNotBlank()) Markdown(message.text)
+            if (message.timeline.isNotEmpty()) {
+                Timeline(message.timeline)
+            } else {
+                ToolRow(message.tools)
+                if (message.text.isNotBlank()) Markdown(message.text)
+            }
             if (chatId != null && message.media.isNotEmpty()) {
                 MediaStrip(chatId, message.media, Modifier.padding(top = 12.dp))
             }
@@ -427,7 +433,7 @@ private fun ToolRow(tools: List<String>) {
 }
 
 @Composable
-private fun LiveBlock(text: String, tools: List<String>, steers: List<String>, modifier: Modifier = Modifier) {
+private fun LiveBlock(parts: List<TimelineItem>, modifier: Modifier = Modifier) {
     val colors = Rb.colors
     val caret = rememberInfiniteTransition(label = "caret").animateFloat(
         initialValue = 1f,
@@ -435,36 +441,66 @@ private fun LiveBlock(text: String, tools: List<String>, steers: List<String>, m
         animationSpec = infiniteRepeatable(tween(530, easing = LinearEasing), RepeatMode.Reverse),
         label = "caretAlpha",
     )
+    val last = parts.lastOrNull()
     Column(modifier.fillMaxWidth()) {
-        ToolRow(tools)
-        if (text.isBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        if (parts.isNotEmpty()) Timeline(parts, caretAlpha = if (last?.kind == "text") caret.value else null)
+        // 最后一步不是正文时，说一下现在在干什么
+        if (last?.kind != "text") {
+            Row(
+                Modifier.padding(top = if (parts.isEmpty()) 0.dp else 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 BrandMark(16.dp, breathe = true)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    tools.lastOrNull()?.let { stringResource(R.string.live_tool, it) } ?: stringResource(R.string.live_thinking),
+                    parts.lastOrNull { it.kind == "tool" }?.takeIf { last?.kind == "tool" }?.name
+                        ?.let { stringResource(R.string.live_tool, it) } ?: stringResource(R.string.live_thinking),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textMuted,
                 )
             }
-        } else {
-            Markdown(text, caretAlpha = caret.value)
         }
-        // 跑着的时候插进去的话：贴在这一轮下面，跑完拉回正式记录
-        steers.forEach { steer ->
-            Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.CenterEnd) {
-                Text(
-                    steer,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textSecondary,
-                    modifier = Modifier
-                        .widthIn(max = 300.dp)
-                        .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
-                        .border(1.dp, colors.border, RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                )
+    }
+}
+
+/** 按时间线画一条回复：相邻的工具并成一排，正文走 Markdown，插话是靠右的描边气泡 */
+@Composable
+private fun Timeline(items: List<TimelineItem>, caretAlpha: Float? = null) {
+    // 相邻的工具并成一组，其余一项一组
+    val groups = remember(items) {
+        items.fold(listOf<List<TimelineItem>>()) { acc, item ->
+            val last = acc.lastOrNull()
+            if (item.kind == "tool" && last?.firstOrNull()?.kind == "tool") acc.dropLast(1) + listOf(last + item) else acc + listOf(listOf(item))
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        groups.forEachIndexed { index, group ->
+            val first = group.first()
+            when (first.kind) {
+                "tool" -> ToolRow(group.map { it.name.orEmpty() })
+                "steer" -> SteerBubble(first.text.orEmpty())
+                else -> Markdown(first.text.orEmpty(), caretAlpha = if (index == groups.lastIndex) caretAlpha else null)
             }
         }
+    }
+}
+
+/** 运行中插进去的话 */
+@Composable
+private fun SteerBubble(text: String) {
+    val colors = Rb.colors
+    val shape = RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.textSecondary,
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .clip(shape)
+                .border(1.dp, colors.border, shape)
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+        )
     }
 }
 
