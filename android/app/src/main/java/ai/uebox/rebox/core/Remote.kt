@@ -137,6 +137,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     private val wantEvents = MutableStateFlow(false)
 
     init {
+        scope.launch { store.collapseDuplicates() }
         scope.launch {
             combine(store.hosts, store.activeHostId) { hosts, active ->
                 hosts.firstOrNull { it.id == active } ?: hosts.firstOrNull()

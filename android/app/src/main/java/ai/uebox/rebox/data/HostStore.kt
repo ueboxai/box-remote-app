@@ -40,15 +40,56 @@ class HostStore(private val context: Context) {
     private fun decodeHosts(prefs: Preferences): List<Host> =
         prefs[hostsKey]?.let { runCatching { json.decodeFromString<List<Host>>(it) }.getOrNull() } ?: emptyList()
 
+    /** 存一台配好的电脑。同一台电脑重新扫码时换掉原来那条（沿用它的 id 和位置），不再多出一台 */
     suspend fun save(host: Host, secrets: HostSecrets) {
         context.store.edit { prefs ->
-            val list = decodeHosts(prefs).filterNot { it.id == host.id } + host
+            val current = decodeHosts(prefs)
+            val previous = current.firstOrNull { it.id == host.id || it.sameComputer(host) }
+            val saved = previous?.let { host.copy(id = it.id) } ?: host
+            val list = current.mapNotNull { item ->
+                when {
+                    item.id == saved.id -> saved
+                    item.sameComputer(saved) -> {
+                        dropSecrets(prefs, item.id)
+                        null
+                    }
+                    else -> item
+                }
+            } + listOfNotNull(saved.takeIf { previous == null })
             prefs[hostsKey] = json.encodeToString(list)
-            prefs[activeKey] = host.id
-            prefs[stringPreferencesKey("token:${host.id}")] = Sealed.seal(secrets.token)
-            val relay = stringPreferencesKey("relay:${host.id}")
+            prefs[activeKey] = saved.id
+            prefs[stringPreferencesKey("token:${saved.id}")] = Sealed.seal(secrets.token)
+            val relay = stringPreferencesKey("relay:${saved.id}")
             if (secrets.relayKey != null) prefs[relay] = Sealed.seal(secrets.relayKey) else prefs.remove(relay)
         }
+    }
+
+    /**
+     * 早先的版本重扫会多存一条：同一台电脑只留最近配的那条。
+     * 当前选中的那台被并掉时，改选留下的那条。
+     */
+    suspend fun collapseDuplicates() {
+        context.store.edit { prefs ->
+            val current = decodeHosts(prefs)
+            val kept = mutableListOf<Host>()
+            for (host in current.sortedByDescending { it.pairedAt }) {
+                if (kept.none { it.sameComputer(host) }) kept += host
+            }
+            if (kept.size == current.size) return@edit
+            val order = current.filter { host -> kept.any { it.id == host.id } }
+            val active = prefs[activeKey]
+            for (host in current) {
+                if (order.any { it.id == host.id }) continue
+                dropSecrets(prefs, host.id)
+                if (active == host.id) prefs[activeKey] = kept.first { it.sameComputer(host) }.id
+            }
+            prefs[hostsKey] = json.encodeToString(order)
+        }
+    }
+
+    private fun dropSecrets(prefs: androidx.datastore.preferences.core.MutablePreferences, hostId: String) {
+        prefs.remove(stringPreferencesKey("token:$hostId"))
+        prefs.remove(stringPreferencesKey("relay:$hostId"))
     }
 
     suspend fun secrets(hostId: String): HostSecrets? {

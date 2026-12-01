@@ -28,6 +28,15 @@ data class Host(
     /** 局域网能试的地址：老数据只有 baseUrl */
     val lanUrls: List<String> get() = lan.ifEmpty { if (viaRelay) emptyList() else listOf(baseUrl) }
     val canOperate: Boolean get() = scope == "operate"
+
+    /**
+     * 是不是同一台电脑上的同一个应用：走中转的按中转主机 id 认，只有局域网的按产品和电脑名认。
+     * 重新扫码时据此换掉旧的那条，不再多出一台。
+     */
+    fun sameComputer(other: Host): Boolean = when {
+        relayHostId != null && other.relayHostId != null -> relayHostId == other.relayHostId
+        else -> product == other.product && name.equals(other.name, ignoreCase = true)
+    }
 }
 
 /** 令牌和中转密钥单独加密存放，不进 [Host] */
