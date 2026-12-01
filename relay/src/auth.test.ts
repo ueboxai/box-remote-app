@@ -15,9 +15,10 @@ describe('createAuthorizer', () => {
         return statuses[key] ? plan(statuses[key]) : new Response('', { status: 401 })
       }) as typeof fetch
     )
-    expect(await authorize('good')).toMatch(/^[0-9a-f]{64}$/)
-    expect(await authorize('trial')).not.toBeNull()
-    expect(await authorize('gone')).toBeNull()
+    expect(await authorize('good')).toMatchObject({ account: expect.stringMatching(/^[0-9a-f]{64}$/), tier: 'plan' })
+    expect(await authorize('trial')).toMatchObject({ tier: 'plan' })
+    // 注册了但没订阅：认账号，档位是免费
+    expect(await authorize('gone')).toMatchObject({ tier: 'free' })
     expect(await authorize('unknown')).toBeNull()
   })
 
@@ -42,7 +43,15 @@ describe('createAuthorizer', () => {
 
   it('共享密钥：一字不差才放行', async () => {
     const authorize = createAuthorizer({ RELAY_SHARED_SECRET: 's3cret' })
-    expect(await authorize('s3cret')).toBe('shared')
+    expect(await authorize('s3cret')).toEqual({ account: 'shared', tier: 'plan' })
     expect(await authorize('s3cre')).toBeNull()
+  })
+
+  it('RELAY_FREE=0 时只放行订阅', async () => {
+    const authorize = createAuthorizer(
+      { RELAY_AUTH_URL: 'http://plan/v1/plan', RELAY_AUTH_FIELD: 'plan.status', RELAY_AUTH_ALLOW: 'active', RELAY_FREE: '0' },
+      (async () => new Response(JSON.stringify({ plan: { status: 'none' } }), { status: 200 })) as typeof fetch
+    )
+    expect(await authorize('k')).toBeNull()
   })
 })

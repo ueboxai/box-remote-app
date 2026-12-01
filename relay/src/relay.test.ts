@@ -16,7 +16,7 @@ let origin: string
 beforeEach(async () => {
   server = createRelayServer({
     authorize: async (key) => (key.startsWith('good') ? key.slice(0, 6) : null),
-    maxHostsPerAccount: 1,
+    limits: { plan: { hosts: 1 } },
     pageTimeoutMs: 500
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
@@ -75,7 +75,7 @@ describe('relay', () => {
 
   it('手机和主机之间原样转发，两边谁关都通知另一边', async () => {
     const h = await host()
-    expect(await h.next()).toEqual({ t: 'ready' })
+    expect(await h.next()).toMatchObject({ t: 'ready', tier: 'plan', used: 0 })
 
     const phone = await open(`/relay/c/${HOST_ID}`)
     const opened = (await h.next()) as { t: string; ch: string }
@@ -123,5 +123,84 @@ describe('relay', () => {
     const second = await host('good-1', 'host_zyxwvutsrqponmlkjihgfedcba')
     expect(await second.closed).toBe(4029)
     first.ws.close()
+  })
+})
+
+describe('档位和流量', () => {
+  let relay: Server
+  let relayOrigin: string
+  let saved: Record<string, { month: string; bytes: number }> = {}
+
+  async function start(monthlyBytes: number): Promise<void> {
+    relay = createRelayServer({
+      authorize: async (key) =>
+        key === 'free-key' ? { account: 'acct-free', tier: 'free' } : key === 'plan-key' ? { account: 'acct-plan', tier: 'plan' } : null,
+      limits: { free: { clients: 1, monthlyBytes } },
+      usage: { load: () => ({}), save: (record) => (saved = JSON.parse(JSON.stringify(record))) },
+      now: () => Date.UTC(2026, 11, 2)
+    })
+    await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', () => resolve()))
+    relayOrigin = `127.0.0.1:${(relay.address() as AddressInfo).port}`
+  }
+
+  afterEach(async () => {
+    relay.closeAllConnections()
+    await new Promise<void>((resolve) => relay.close(() => resolve()))
+  })
+
+  async function connect(path: string): Promise<{ ws: WebSocket; messages: Record<string, unknown>[]; closed: Promise<number> }> {
+    const ws = new WebSocket(`ws://${relayOrigin}${path}`)
+    const messages: Record<string, unknown>[] = []
+    ws.on('message', (raw) => {
+      try {
+        messages.push(JSON.parse(String(raw)))
+      } catch {
+        messages.push({ raw: String(raw) })
+      }
+    })
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)))
+    await new Promise<void>((resolve, reject) => {
+      ws.on('open', () => resolve())
+      ws.on('error', reject)
+    })
+    return { ws, messages, closed }
+  }
+
+  const until = async (check: () => boolean): Promise<void> => {
+    for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 10))
+    expect(check()).toBe(true)
+  }
+
+  it('免费档：告诉主机档位和额度，手机数按档位限', async () => {
+    await start(1024 ** 3)
+    const h = await connect('/relay/host')
+    h.ws.send(JSON.stringify({ t: 'hello', key: 'free-key', hostId: HOST_ID }))
+    await until(() => h.messages.length > 0)
+    expect(h.messages[0]).toEqual({ t: 'ready', tier: 'free', used: 0, limit: 1024 ** 3 })
+
+    await connect(`/relay/c/${HOST_ID}`)
+    const second = await connect(`/relay/c/${HOST_ID}`)
+    expect(await second.closed).toBe(4029)
+  })
+
+  it('流量用完：断开手机、告诉主机、新手机连不上；用量会存下来', async () => {
+    await start(10)
+    const h = await connect('/relay/host')
+    h.ws.send(JSON.stringify({ t: 'hello', key: 'free-key', hostId: HOST_ID }))
+    await until(() => h.messages.some((m) => m.t === 'ready'))
+    const phone = await connect(`/relay/c/${HOST_ID}`)
+    await until(() => h.messages.some((m) => m.t === 'open'))
+    phone.ws.send('x'.repeat(16))
+    expect(await phone.closed).toBe(4402)
+    await until(() => h.messages.some((m) => m.t === 'quota'))
+    expect(h.messages.find((m) => m.t === 'quota')).toEqual({ t: 'quota', used: 16, limit: 10 })
+
+    const late = await connect(`/relay/c/${HOST_ID}`)
+    expect(await late.closed).toBe(4402)
+
+    relay.closeAllConnections()
+    await new Promise<void>((resolve) => relay.close(() => resolve()))
+    expect(saved['acct-free']).toEqual({ month: '2026-12', bytes: 16 })
+    await start(10)
   })
 })
