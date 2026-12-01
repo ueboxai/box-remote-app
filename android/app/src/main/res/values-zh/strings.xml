@@ -128,4 +128,10 @@
     <string name="upload_too_large">文件不能超过 50 MB</string>
     <string name="upload_wait">还在上传</string>
     <string name="remove">移除</string>
+    <string name="output_audio">音频</string>
+    <string name="output_video">视频</string>
+    <string name="output_model">3D 模型</string>
+    <string name="output_play">播放</string>
+    <string name="output_pause">暂停</string>
+    <string name="output_no_app">手机上没有能打开它的应用</string>
 </resources>

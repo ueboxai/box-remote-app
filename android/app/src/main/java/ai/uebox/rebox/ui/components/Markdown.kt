@@ -122,7 +122,7 @@ private fun parse(source: String): List<Block> {
 
 private val INLINE = Regex("""(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+]\([^)\s]+\))""")
 
-private fun inline(text: String, codeBg: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
+private fun inline(text: String, codeBg: Color, linkColor: Color, onLink: ((String) -> Unit)?): AnnotatedString = buildAnnotatedString {
     var last = 0
     for (m in INLINE.findAll(text)) {
         append(text.substring(last, m.range.first))
@@ -136,12 +136,13 @@ private fun inline(text: String, codeBg: Color, linkColor: Color): AnnotatedStri
             else -> {
                 val label = token.substringAfter('[').substringBefore("](")
                 val url = token.substringAfter("](").removeSuffix(")")
-                withLink(
-                    LinkAnnotation.Url(
-                        url,
-                        TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
-                    ),
-                ) { append(label) }
+                val styles = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
+                when {
+                    onLink != null -> withLink(LinkAnnotation.Clickable(url, styles) { onLink(url) }) { append(label) }
+                    url.startsWith("http://") || url.startsWith("https://") ->
+                        withLink(LinkAnnotation.Url(url, styles)) { append(label) }
+                    else -> withStyle(styles.style ?: SpanStyle()) { append(label) }
+                }
             }
         }
         last = m.range.last + 1
@@ -151,14 +152,14 @@ private fun inline(text: String, codeBg: Color, linkColor: Color): AnnotatedStri
 
 /** 助手回复的 Markdown：标题、列表、引用、代码块、行内代码、粗斜体、链接 */
 @Composable
-fun Markdown(text: String, modifier: Modifier = Modifier, caretAlpha: Float? = null) {
+fun Markdown(text: String, modifier: Modifier = Modifier, caretAlpha: Float? = null, onLink: ((String) -> Unit)? = null) {
     val colors = Rb.colors
     val blocks = remember(text) { parse(text) }
     val body = MaterialTheme.typography.bodyLarge.copy(color = colors.text)
     // 流式输出时在最后一段文字末尾跟一个闪烁的光标；最后一块是代码块就放在它下面
     val caretBlock = if (caretAlpha == null) null else blocks.lastOrNull()?.takeIf { it !is Block.Code && it != Block.Rule }
     fun styled(block: Block, source: String): AnnotatedString {
-        val base = inline(source, colors.raised, colors.text)
+        val base = inline(source, colors.raised, colors.text, onLink)
         if (block !== caretBlock || caretAlpha == null) return base
         return buildAnnotatedString {
             append(base)

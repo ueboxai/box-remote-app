@@ -218,7 +218,11 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     val canRewind = canOperate && chatId != null && "rewind" in features && !state.running
     var confirmRegenerate by remember { mutableStateOf<ChatMessage?>(null) }
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    val outputs = rememberOutputs(remote, chatId) { res -> toast = context.getString(res) }
     val actions = MessageActions(
+        outputs = outputs,
+        openWeb = { url -> runCatching { uriHandler.openUri(url) } },
         copy = { text ->
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .setPrimaryClip(ClipData.newPlainText("message", text))
@@ -633,13 +637,19 @@ private fun MessageItem(
     } else {
         Column(modifier.fillMaxWidth()) {
             if (message.timeline.isNotEmpty()) {
-                Timeline(message.timeline)
+                Timeline(message.timeline, onLink = actions.linkHandler(message))
             } else {
                 ToolRow(message.tools)
-                if (message.text.isNotBlank()) Markdown(message.text)
+                if (message.text.isNotBlank()) {
+                    Markdown(message.text, onLink = actions.linkHandler(message))
+                }
             }
             if (chatId != null && message.media.isNotEmpty()) {
                 MediaStrip(chatId, message.media, Modifier.padding(top = 12.dp))
+            }
+            val outputs = actions.outputs
+            if (outputs != null && message.outputs.isNotEmpty()) {
+                OutputList(message.outputs, outputs, Modifier.padding(top = 12.dp))
             }
             when (message.outcome) {
                 "stopped" -> Pill(stringResource(R.string.outcome_stopped))
@@ -662,7 +672,15 @@ class MessageActions(
     val copy: (String) -> Unit = {},
     val regenerate: ((ChatMessage) -> Unit)? = null,
     val edit: ((ChatMessage) -> Unit)? = null,
+    val outputs: OutputsController? = null,
+    val openWeb: (String) -> Unit = {},
 )
+
+/** 回复里的链接：网址交给浏览器，电脑上的路径按文件名认回这条回复的产出 */
+private fun MessageActions.linkHandler(message: ChatMessage): (String) -> Unit = { url ->
+    val controller = outputs
+    if (controller != null) controller.openLink(url, message.outputs, openWeb) else if (url.startsWith("http")) openWeb(url)
+}
 
 @Composable
 private fun SmallAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
@@ -806,7 +824,7 @@ private fun LiveBlock(parts: List<TimelineItem>, modifier: Modifier = Modifier) 
 
 /** 按时间线画一条回复：相邻的工具并成一排，正文走 Markdown，插话是靠右的描边气泡 */
 @Composable
-private fun Timeline(items: List<TimelineItem>, caretAlpha: Float? = null) {
+private fun Timeline(items: List<TimelineItem>, caretAlpha: Float? = null, onLink: ((String) -> Unit)? = null) {
     // 相邻的工具并成一组，其余一项一组
     val groups = remember(items) {
         items.fold(listOf<List<TimelineItem>>()) { acc, item ->
@@ -820,7 +838,11 @@ private fun Timeline(items: List<TimelineItem>, caretAlpha: Float? = null) {
             when (first.kind) {
                 "tool" -> ToolRow(group.map { it.name.orEmpty() })
                 "steer" -> SteerBubble(first.text.orEmpty())
-                else -> Markdown(first.text.orEmpty(), caretAlpha = if (index == groups.lastIndex) caretAlpha else null)
+                else -> Markdown(
+                    first.text.orEmpty(),
+                    caretAlpha = if (index == groups.lastIndex) caretAlpha else null,
+                    onLink = onLink,
+                )
             }
         }
     }

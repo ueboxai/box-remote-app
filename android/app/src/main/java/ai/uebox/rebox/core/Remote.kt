@@ -2,6 +2,7 @@ package ai.uebox.rebox.core
 
 import ai.uebox.rebox.data.ChatMessage
 import ai.uebox.rebox.data.FileRef
+import ai.uebox.rebox.data.OutputRef
 import android.content.ContentResolver
 import android.util.Base64
 import ai.uebox.rebox.data.ChatSettings
@@ -456,11 +457,43 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         return act { it.archive(chatId) }.also { if (it != null) _chats.value = before }
     }
 
-    /** 撤销归档：放回列表，再按桌面的排序刷一遍 */
+    /** 撤销归档：放回列表，再按桌面的排序刷一遍。归档时电脑顺手取消了置顶，这里也放回去 */
     suspend fun unarchive(chat: ChatSummary): String? {
         _chats.update { list -> sortChats(list + chat) }
-        return act { it.archive(chat.id, archived = false) }.also { refreshChats() }
+        return act {
+            it.archive(chat.id, archived = false)
+            if (chat.pinned) it.pin(chat.id, true)
+        }.also { refreshChats() }
     }
+
+    /**
+     * 把工具产出的音频、视频、模型下到 [dir]，回本机文件。下过的（大小对得上）直接用。
+     * [onProgress] 给 0..1。
+     */
+    suspend fun download(chatId: String, output: OutputRef, dir: java.io.File, onProgress: (Float) -> Unit): java.io.File =
+        withContext(Dispatchers.IO) {
+            val api = api ?: throw RemoteError(0, "offline")
+            val safe = output.name.replace(Regex("""[\\/:*?"<>|]"""), "_")
+            val folder = java.io.File(dir, "${chatId.hashCode().toUInt()}-${output.id}").apply { mkdirs() }
+            val target = java.io.File(folder, safe)
+            if (target.exists() && target.length() == output.size && output.size > 0) return@withContext target
+            val partial = java.io.File(folder, "$safe.part")
+            partial.outputStream().use { out ->
+                var part = 0
+                var received = 0L
+                while (true) {
+                    val bytes = api.outputPart(chatId, output.id, part++) ?: break
+                    if (bytes.isEmpty()) break
+                    out.write(bytes)
+                    received += bytes.size
+                    if (output.size > 0) onProgress((received.toFloat() / output.size).coerceAtMost(1f))
+                    if (output.size in 1..received) break
+                }
+            }
+            if (partial.length() == 0L) throw RemoteError(404, "notFound")
+            partial.renameTo(target)
+            target
+        }
 
     suspend fun delete(chatId: String): String? {
         val before = _chats.value

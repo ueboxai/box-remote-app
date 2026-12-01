@@ -62,7 +62,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs"]
 }
 ```
 
@@ -138,12 +138,15 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 - `tools` 按调用顺序列出工具名。
 - `outcome`（可选）：`stopped` 或 `error`。
 - `media`（可选，能力 `media`）：这条消息里的图，形如 `[{ "id": "1.0", "kind": "image" }]`。回复里是工具产出的图，用户消息里是用户发的图（编号形如 `3.u0`）。只给编号，不给路径。
+- `outputs`（可选，回复，能力 `outputs`）：工具产出的音频、视频、3D 模型，形如 `[{ "id": "4.o0", "kind": "audio", "name": "dawn.mp3", "size": 1630000 }]`。`kind` 是 `audio`、`video` 或 `model`，`size` 是字节数。电脑上已经不在的文件不给。
 - `files`（可选，用户消息）：随消息发的其他文件，形如 `[{ "name": "notes.pdf", "kind": "document" }]`。`kind` 是 `document`、`excel`、`video` 或 `audio`。
 - 对话不存在时 `404 { "error": "notFound" }`。
 
 `GET /rc/chats/<id>/media/<编号>?size=thumb|full`（能力 `media`）回 JPEG，最长边不超过 360 像素（`thumb`，默认）或
 1280 像素（`full`）。主机按这条对话自己的消息认回编号，客户端没法要任意文件。
 `full` 要有能力 `mediaFull`；没有时主机回 `402 { "error": "planRequired" }`，客户端改显示缩略图。
+
+`GET /rc/chats/<id>/outputs/<编号>?part=<n>`（能力 `outputs`）以 `application/octet-stream` 回这个产出的第 `n × 512 KB` 到 `(n + 1) × 512 KB` 字节，每片都塞得进中转的一帧。`part` 默认 `0`，超出末尾回 `404`。客户端按顺序取，取满 `size` 字节为止。回复里常用电脑上的路径链接这些文件，客户端可以按文件名把链接认回产出。
 
 ### 3.5 操作（需要 `operate` 权限）
 

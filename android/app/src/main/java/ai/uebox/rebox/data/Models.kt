@@ -43,6 +43,10 @@ data class ChatSummary(
 @Serializable
 data class MediaRef(val id: String, val kind: String = "image")
 
+/** 工具产出的音频、视频、模型：`kind` 是 `audio`、`video`、`model`。按 [id] 分片下载 */
+@Serializable
+data class OutputRef(val id: String, val kind: String, val name: String, val size: Long = 0)
+
 /** 用户消息带的文件：`kind` 是 `excel`、`document`、`video`、`audio` */
 @Serializable
 data class FileRef(val name: String, val kind: String = "document")
@@ -55,6 +59,7 @@ data class ChatMessage(
     val tools: List<String> = emptyList(),
     val media: List<MediaRef> = emptyList(),
     val files: List<FileRef> = emptyList(),
+    val outputs: List<OutputRef> = emptyList(),
     /** 刚发出去、电脑还没回来的那条：本机照片的 uri，先拿它画缩略图 */
     val localImages: List<String> = emptyList(),
     /** 有插话的回复才有：正文、工具、插话按发生顺序 */

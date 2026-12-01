@@ -70,7 +70,7 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs"]
 }
 ```
 
@@ -149,6 +149,9 @@ Pinned chats first, then newest first. `preview` and `project` are optional. `up
 - `media` (optional, feature `media`): images in this message, as
   `[{ "id": "1.0", "kind": "image" }]`. On assistant messages these are images produced by tools;
   on user messages, images the user sent (ids like `3.u0`). Only ids are given, never paths.
+- `outputs` (optional, assistant messages, feature `outputs`): audio, video and 3D models produced by
+  tools, as `[{ "id": "4.o0", "kind": "audio", "name": "dawn.mp3", "size": 1630000 }]`. `kind` is
+  `audio`, `video` or `model`; `size` is in bytes. Files that no longer exist on the host are left out.
 - `files` (optional, user messages): other files sent with the message, as
   `[{ "name": "notes.pdf", "kind": "document" }]`. `kind` is `document`, `excel`, `video` or `audio`.
 - `404 { "error": "notFound" }` if the chat doesn't exist.
@@ -158,6 +161,12 @@ scaled so the longest edge is at most 360 px (`thumb`, the default) or 1280 px (
 resolves the id against that chat's own messages, so a client can't ask for arbitrary files.
 `full` needs the feature `mediaFull`; without it the host answers `402 { "error": "planRequired" }`
 and the client shows the thumbnail.
+
+`GET /rc/chats/<id>/outputs/<outputId>?part=<n>` (feature `outputs`) returns bytes
+`n × 512 KB` to `(n + 1) × 512 KB` of that output as `application/octet-stream`, so each part fits in
+one relay frame. Part `0` is the default. A part past the end is `404`. Clients fetch parts in order
+until they have `size` bytes. Replies often link these files by their path on the host; clients
+can match a link to an output by file name.
 
 ### 3.5 Acting (`operate` scope)
 

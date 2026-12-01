@@ -128,4 +128,10 @@
     <string name="upload_too_large">Files must be under 50 MB</string>
     <string name="upload_wait">Still uploading</string>
     <string name="remove">Remove</string>
+    <string name="output_audio">Audio</string>
+    <string name="output_video">Video</string>
+    <string name="output_model">3D model</string>
+    <string name="output_play">Play</string>
+    <string name="output_pause">Pause</string>
+    <string name="output_no_app">No app on this phone can open it</string>
 </resources>

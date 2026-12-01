@@ -30,7 +30,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 
-/** 一次请求的结果。回的是图这类二进制时 [bytes] 有值、[body] 为空 */
+/** 一次请求的结果。回的是图、音视频这类二进制时 [bytes] 有值、[body] 为空 */
 class HttpResult(val status: Int, val body: String, val bytes: ByteArray? = null)
 
 interface EventsListener {
@@ -84,7 +84,8 @@ class LanTransport(private val baseUrl: String, private val client: OkHttpClient
         if (method == "POST") builder.post((body ?: "{}").toRequestBody(JSON_TYPE)) else builder.get()
         client.newCall(builder.build()).await().use { response ->
             val type = response.header("Content-Type").orEmpty()
-            return if (type.startsWith("image/")) {
+            // 和中转那边同一个认法：不是 JSON、文本的都当二进制（图、音视频、模型）
+            return if (type.isNotEmpty() && !Regex("json|text").containsMatchIn(type)) {
                 HttpResult(response.code, "", response.body.bytes())
             } else {
                 HttpResult(response.code, response.body.string())

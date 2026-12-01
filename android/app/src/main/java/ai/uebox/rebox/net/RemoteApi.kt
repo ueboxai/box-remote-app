@@ -154,6 +154,14 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         call("POST", "/rc/uploads/${enc(id)}/finish", "{}")
     }
 
+    /** 工具产出的第 [part] 片（每片 512KB），没有了回 null */
+    suspend fun outputPart(chatId: String, outputId: String, part: Int): ByteArray? {
+        val result = transport.request("GET", "/rc/chats/${enc(chatId)}/outputs/${enc(outputId)}?part=$part", null, token())
+        if (result.status == 404) return null
+        if (result.status !in 200..299) throw RemoteError(result.status, result.status.toString())
+        return result.bytes
+    }
+
     /** 回 true 表示电脑把它插进了正在跑的那一轮 */
     suspend fun send(chatId: String, text: String, files: List<String> = emptyList()): Boolean {
         val payload = buildJsonObject {
