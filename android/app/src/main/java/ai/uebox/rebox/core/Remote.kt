@@ -9,11 +9,11 @@ import ai.uebox.rebox.data.PairingLink
 import ai.uebox.rebox.data.RunEvent
 import ai.uebox.rebox.net.EventsHandle
 import ai.uebox.rebox.net.EventsListener
-import ai.uebox.rebox.net.LanTransport
 import ai.uebox.rebox.net.RelayTransport
+import ai.uebox.rebox.net.Route
+import ai.uebox.rebox.net.RouteTransport
 import ai.uebox.rebox.net.RemoteApi
 import ai.uebox.rebox.net.RemoteError
-import ai.uebox.rebox.net.Transport
 import ai.uebox.rebox.net.json
 import kotlinx.serialization.json.JsonPrimitive
 import android.os.Build
@@ -83,7 +83,12 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     private val _alerts = MutableSharedFlow<Alert>(extraBufferCapacity = 32)
     val alerts: SharedFlow<Alert> = _alerts
 
-    private var transport: Transport? = null
+    private var transport: RouteTransport? = null
+    private var routeJob: Job? = null
+
+    private val _route = MutableStateFlow<Route?>(null)
+    /** 当前电脑走的是局域网还是中转；还没连上是 null */
+    val route: StateFlow<Route?> = _route
     private var api: RemoteApi? = null
     private var secrets: HostSecrets? = null
     private var events: EventsHandle? = null
@@ -116,6 +121,8 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     private suspend fun switchTo(host: Host?) {
         disconnectEvents()
         transport?.close()
+        routeJob?.cancel()
+        _route.value = null
         chatStates.clear()
         _chats.value = emptyList()
         _host.value = host
@@ -128,13 +135,10 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         }
         val stored = store.secrets(host.id)
         secrets = stored
-        val next = when {
-            stored == null -> null
-            host.relayHostId != null && stored.relayKey != null ->
-                RelayTransport(host.baseUrl, host.relayHostId, stored.relayKey)
-            else -> LanTransport(host.baseUrl)
-        }
+        val next = stored?.let { routesFor(host.lanUrls, host.baseUrl, host.relayHostId, it.relayKey) }
         transport = next
+        routeJob?.cancel()
+        routeJob = next?.let { t -> scope.launch { t.route.collect { _route.value = it } } }
         api = next?.let { RemoteApi(it) { secrets?.token } }
         if (next == null) {
             _link.value = LinkState.Unauthorized
@@ -148,11 +152,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
 
     /** 用配对链接换令牌、存好、切过去。失败抛 [RemoteError] 或网络异常 */
     suspend fun pair(link: PairingLink) {
-        val transport = if (link.relayHostId != null && link.relayKey != null) {
-            RelayTransport(link.baseUrl, link.relayHostId, link.relayKey)
-        } else {
-            LanTransport(link.baseUrl)
-        }
+        val transport = routesFor(link.lan, link.baseUrl, link.relayHostId, link.relayKey)
         try {
             val result = RemoteApi(transport) { null }.pair(link.code, deviceName())
             if (result.protocol > PROTOCOL) throw RemoteError(426, "protocolTooNew")
@@ -163,12 +163,23 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                 relayHostId = link.relayHostId,
                 scope = result.scope,
                 product = result.product?.name,
+                lan = link.lan,
             )
             store.save(host, HostSecrets(result.token, link.relayKey))
         } finally {
             transport.close()
         }
     }
+
+    private fun routesFor(lan: List<String>, base: String, relayHostId: String?, relayKey: String?): RouteTransport =
+        RouteTransport(
+            lanUrls = lan,
+            relay = if (relayHostId != null && relayKey != null) {
+                { RelayTransport(base, relayHostId, relayKey) }
+            } else {
+                null
+            },
+        )
 
     private fun hostLabel(link: PairingLink): String =
         if (link.relayHostId != null) "Rebox" else link.baseUrl.substringAfter("://").substringBefore(':')

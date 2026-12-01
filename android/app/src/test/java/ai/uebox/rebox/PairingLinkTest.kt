@@ -26,6 +26,24 @@ class PairingLinkTest {
     }
 
     @Test
+    fun lanLinkCarriesOtherAddresses() {
+        val link = PairingLink.parse("http://192.168.31.88:17880/?code=ABCD2345&lan=10.0.0.5:17880,bad,172.19.32.1:17880")!!
+        assertEquals(
+            listOf("http://192.168.31.88:17880", "http://10.0.0.5:17880", "http://172.19.32.1:17880"),
+            link.lan,
+        )
+    }
+
+    @Test
+    fun relayLinkCarriesLanAddresses() {
+        val link = PairingLink.parse(
+            "https://relay.example.com/relay/h/host_abcdefghijklmnopqrstuvwxyz/#k=KEY&code=ZXCV5678&lan=192.168.31.88:17880",
+        )!!
+        assertEquals("host_abcdefghijklmnopqrstuvwxyz", link.relayHostId)
+        assertEquals(listOf("http://192.168.31.88:17880"), link.lan)
+    }
+
+    @Test
     fun findsLinkInsideText() {
         val link = PairingLink.find("打开这个：http://10.0.0.2:17880/?code=QWER2345 谢谢")
         assertEquals("QWER2345", link?.code)

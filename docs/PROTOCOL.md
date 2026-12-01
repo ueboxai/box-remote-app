@@ -34,17 +34,25 @@ code and everything needed to reach the host.
 **LAN**
 
 ```
-http://<address>:<port>/?code=<CODE>
+http://<address>:<port>/?code=<CODE>&lan=<address>:<port>,…
 ```
 
 **Relay**
 
 ```
-https://<relay-origin>/relay/h/<hostId>/#k=<key>&code=<CODE>
+https://<relay-origin>/relay/h/<hostId>/#k=<key>&code=<CODE>&lan=<address>:<port>,…
 ```
+
+One link should carry every route the host has: when the relay is online, the host gives the relay
+link with all its LAN addresses in `lan`; otherwise it gives the first LAN address as the link and
+the rest in `lan`. Hosts should show the link as a QR code.
 
 - `CODE` — 8 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Valid for 10 minutes, single use.
 - `hostId` — `[A-Za-z0-9_-]{22,64}`, chosen by the host and stable across restarts.
+- `lan` (optional) — other LAN addresses of the host as `address:port`, comma-separated, best
+  first. Clients probe all of them in parallel (`GET /rc/info` with a short timeout), use the first
+  that answers, and fall back to the relay when none does. They should probe again on each
+  reconnect, so a phone that comes home switches back to the LAN.
 - `key` — 32 random bytes, base64url without padding. It is in the URL **fragment**, so browsers
   never send it to the relay. It is the end-to-end key for the relay channel (section 6).
 
@@ -197,7 +205,7 @@ connects late sees them.
 - Pairing codes are single-use and expire after 10 minutes. Device tokens are stored hashed, can
   be revoked one by one, and revoking closes that device's live event socket.
 - Throttle failed pairing and auth attempts per address.
-- Default new links to `read` scope; `operate` is an explicit choice.
+- Let the user see and choose the scope (`read` or `operate`) when showing a pairing link.
 - Expose only the endpoints in this document. No file system access, no direct tool calls.
 - If only the relay is enabled, bind to `127.0.0.1`.
 

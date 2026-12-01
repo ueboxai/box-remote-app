@@ -6,8 +6,11 @@
     <string name="cancel">Cancel</string>
 
     <string name="pair_title">Connect a computer</string>
-    <string name="pair_from_clipboard">Paste link from clipboard</string>
-    <string name="pair_connect">Connect</string>
+    <string name="pair_scan">Scan QR code</string>
+    <string name="pair_paste">Paste link</string>
+    <string name="pair_no_link_in_clipboard">No pairing link in the clipboard</string>
+    <string name="scan_need_camera">Scanning needs camera access</string>
+    <string name="scan_open_settings">Open settings</string>
     <string name="pair_invalid_link">This is not a pairing link</string>
     <string name="pair_bad_code">Pairing code is wrong or expired. Create a new link</string>
     <string name="pair_update_app">This computer needs a newer Rebox. Update the app first</string>

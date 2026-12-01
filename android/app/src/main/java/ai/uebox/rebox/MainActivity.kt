@@ -3,6 +3,7 @@ package ai.uebox.rebox
 import ai.uebox.rebox.ui.chat.ChatScreen
 import ai.uebox.rebox.ui.chats.ChatListScreen
 import ai.uebox.rebox.ui.pair.PairScreen
+import ai.uebox.rebox.ui.pair.ScanScreen
 import ai.uebox.rebox.ui.settings.SettingsScreen
 import ai.uebox.rebox.ui.theme.Rb
 import ai.uebox.rebox.ui.theme.ReboxTheme
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,6 +110,7 @@ private fun AppNav(
     val nav = rememberNavController()
     val hosts by app.store.hosts.collectAsStateWithLifecycle(null)
     val list = hosts ?: return
+    var scanned by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         if (app.store.hosts.first().isNotEmpty()) askNotifications()
@@ -131,13 +134,27 @@ private fun AppNav(
     ) {
         composable("pair", enterTransition = { fadeIn(tween(DURATION)) }, exitTransition = { ExitTransition.None }) {
             PairScreen(
-                incomingLink = sharedLink,
+                incomingLink = scanned ?: sharedLink,
                 canGoBack = nav.previousBackStackEntry != null,
                 onBack = { nav.popBackStack() },
+                onScan = {
+                    scanned = null
+                    nav.navigate("scan") { launchSingleTop = true }
+                },
                 onPaired = {
+                    scanned = null
                     consumeLink()
                     askNotifications()
                     nav.navigate("chats") { popUpTo(0) }
+                },
+            )
+        }
+        composable("scan", enterTransition = { fadeIn(tween(DURATION)) }, exitTransition = { fadeOut(tween(DURATION / 2)) }) {
+            ScanScreen(
+                onBack = { nav.popBackStack() },
+                onLink = { link ->
+                    scanned = link
+                    nav.popBackStack()
                 },
             )
         }

@@ -12,12 +12,7 @@ import ai.uebox.rebox.ui.components.IconAction
 import ai.uebox.rebox.ui.theme.Rb
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,15 +20,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,11 +34,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -58,17 +44,17 @@ fun PairScreen(
     incomingLink: String?,
     canGoBack: Boolean,
     onBack: () -> Unit,
+    onScan: () -> Unit,
     onPaired: () -> Unit,
 ) {
     val context = LocalContext.current
     val colors = Rb.colors
     val scope = rememberCoroutineScope()
-    var text by remember { mutableStateOf(incomingLink.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var clipboard by remember { mutableStateOf<PairingLink?>(null) }
 
     val errInvalid = stringResource(R.string.pair_invalid_link)
+    val errNoClip = stringResource(R.string.pair_no_link_in_clipboard)
     val errCode = stringResource(R.string.pair_bad_code)
     val errLocked = stringResource(R.string.pair_locked)
     val errUpdate = stringResource(R.string.pair_update_app)
@@ -100,11 +86,15 @@ fun PairScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    fun paste() {
         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
         val value = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-        clipboard = PairingLink.find(value)?.takeIf { text.isBlank() }
-        if (!incomingLink.isNullOrBlank() && PairingLink.find(incomingLink) != null) submit(incomingLink)
+        if (PairingLink.find(value) == null) error = errNoClip else submit(value)
+    }
+
+    // 分享过来的、扫到的链接直接连
+    LaunchedEffect(incomingLink) {
+        if (!incomingLink.isNullOrBlank()) submit(incomingLink)
     }
 
     Box(
@@ -112,8 +102,7 @@ fun PairScreen(
             .fillMaxSize()
             .background(colors.page)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
+            .navigationBarsPadding(),
     ) {
         if (canGoBack) {
             IconAction(RbIcons.Back, stringResource(R.string.back), onBack, Modifier.padding(8.dp))
@@ -121,89 +110,36 @@ fun PairScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 28.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            Spacer(Modifier.height(48.dp))
             BrandMark(56.dp, breathe = busy)
             Spacer(Modifier.height(36.dp))
             Text(stringResource(R.string.pair_title), style = MaterialTheme.typography.displaySmall, color = colors.text)
-            Spacer(Modifier.height(32.dp))
-
-            AnimatedVisibility(
-                visible = clipboard != null && text.isBlank(),
-                enter = fadeIn() + slideInVertically { -it / 3 },
-                exit = fadeOut(),
-            ) {
-                RbButton(
-                    text = stringResource(R.string.pair_from_clipboard),
-                    icon = RbIcons.Clipboard,
-                    kind = ButtonKind.Secondary,
-                    onClick = {
-                        val link = clipboard ?: return@RbButton
-                        val raw = buildString {
-                            append(link.baseUrl)
-                            if (link.relayHostId != null) {
-                                append("/relay/h/${link.relayHostId}/#k=${link.relayKey}&code=${link.code}")
-                            } else {
-                                append("/?code=${link.code}")
-                            }
-                        }
-                        text = raw
-                        submit(raw)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 14.dp),
-                )
-            }
-
-            val shape = RoundedCornerShape(16.dp)
-            BasicTextField(
-                value = text,
-                onValueChange = {
-                    text = it
-                    error = null
-                },
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text),
-                cursorBrush = SolidColor(colors.text),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                minLines = 3,
+            Spacer(Modifier.height(40.dp))
+            RbButton(
+                text = stringResource(R.string.pair_scan),
+                icon = RbIcons.Scan,
+                loading = busy,
+                onClick = onScan,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.surface, shape)
-                    .border(1.dp, if (error != null) colors.danger else colors.border, shape)
-                    .padding(16.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (text.isEmpty()) {
-                            Text(
-                                "http://192.168.1.5:17880/?code=ABCD2345",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textMuted,
-                            )
-                        }
-                        inner()
-                    }
-                },
+                    .height(56.dp),
             )
-
-            Box(Modifier.height(36.dp), contentAlignment = Alignment.CenterStart) {
+            Spacer(Modifier.height(12.dp))
+            RbButton(
+                text = stringResource(R.string.pair_paste),
+                icon = RbIcons.Clipboard,
+                kind = ButtonKind.Secondary,
+                enabled = !busy,
+                onClick = ::paste,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Box(Modifier.height(56.dp), contentAlignment = Alignment.CenterStart) {
                 if (error != null) {
                     Text(error!!, style = MaterialTheme.typography.bodySmall, color = colors.danger)
                 }
             }
-
-            RbButton(
-                text = stringResource(R.string.pair_connect),
-                icon = RbIcons.Link,
-                loading = busy,
-                enabled = text.isNotBlank(),
-                onClick = { submit(text) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(48.dp))
         }
     }
 }

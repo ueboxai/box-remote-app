@@ -44,6 +44,13 @@ object RbIcons {
         moveTo(16f, 8f); lineTo(16f, 6f); quadTo(16f, 4f, 14f, 4f); lineTo(6f, 4f); quadTo(4f, 4f, 4f, 6f)
         lineTo(4f, 14f); quadTo(4f, 16f, 6f, 16f); lineTo(8f, 16f)
     }
+    val Scan = icon("scan") {
+        moveTo(4f, 9f); lineTo(4f, 6f); quadTo(4f, 4f, 6f, 4f); lineTo(9f, 4f)
+        moveTo(15f, 4f); lineTo(18f, 4f); quadTo(20f, 4f, 20f, 6f); lineTo(20f, 9f)
+        moveTo(20f, 15f); lineTo(20f, 18f); quadTo(20f, 20f, 18f, 20f); lineTo(15f, 20f)
+        moveTo(9f, 20f); lineTo(6f, 20f); quadTo(4f, 20f, 4f, 18f); lineTo(4f, 15f)
+        moveTo(7.5f, 12f); lineTo(16.5f, 12f)
+    }
     val Plus = icon("plus") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
     val Check = icon("check") { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) }
     val Close = icon("close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }

@@ -158,7 +158,13 @@ fun RbButton(
 }
 
 @Composable
-fun IconAction(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun IconAction(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Rb.colors.text,
+) {
     Box(
         modifier
             .size(40.dp)
@@ -166,7 +172,7 @@ fun IconAction(icon: ImageVector, description: String, onClick: () -> Unit, modi
             .pressable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, description, Modifier.size(22.dp), tint = Rb.colors.text)
+        Icon(icon, description, Modifier.size(22.dp), tint = tint)
     }
 }
 

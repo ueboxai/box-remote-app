@@ -14,9 +14,14 @@ data class Host(
     val scope: String = "read",
     /** 电脑上跑的产品，如 GDBox、UEBox；老版本电脑不报就是 null */
     val product: String? = null,
+    /** 局域网候选地址（`http://地址:端口`），连接时先试这些，都不通再走中转 */
+    val lan: List<String> = emptyList(),
     val pairedAt: Long = System.currentTimeMillis(),
 ) {
     val viaRelay: Boolean get() = relayHostId != null
+
+    /** 局域网能试的地址：老数据只有 baseUrl */
+    val lanUrls: List<String> get() = lan.ifEmpty { if (viaRelay) emptyList() else listOf(baseUrl) }
     val canOperate: Boolean get() = scope == "operate"
 }
 

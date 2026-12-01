@@ -6,8 +6,11 @@
     <string name="cancel">取消</string>
 
     <string name="pair_title">连接电脑</string>
-    <string name="pair_from_clipboard">粘贴剪贴板里的链接</string>
-    <string name="pair_connect">连接</string>
+    <string name="pair_scan">扫码</string>
+    <string name="pair_paste">粘贴链接</string>
+    <string name="pair_no_link_in_clipboard">剪贴板里没有配对链接</string>
+    <string name="scan_need_camera">扫码需要相机权限</string>
+    <string name="scan_open_settings">去设置</string>
     <string name="pair_invalid_link">这不是配对链接</string>
     <string name="pair_bad_code">配对码不对或已过期，请重新生成链接</string>
     <string name="pair_update_app">这台电脑的版本较新，请先更新 Rebox</string>
