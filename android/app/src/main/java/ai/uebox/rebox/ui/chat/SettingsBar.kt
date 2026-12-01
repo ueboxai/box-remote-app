@@ -5,6 +5,15 @@ import ai.uebox.rebox.data.ModelRef
 import ai.uebox.rebox.data.ProjectRef
 import ai.uebox.rebox.data.RemoteOptions
 import ai.uebox.rebox.ui.components.PulseDot
+import ai.uebox.rebox.ui.components.IconAction
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
 import ai.uebox.rebox.ui.components.RbIcons
 import ai.uebox.rebox.ui.components.pressable
 import ai.uebox.rebox.ui.theme.Rb
@@ -51,13 +60,14 @@ import androidx.compose.ui.unit.dp
 private enum class Sheet { Model, Thinking, Approval, Project }
 
 /**
- * 输入框上面那排设置：模型、思考强度、审批档位，新对话还有项目。点一下从底部拉出选择面板。
+ * 输入框左边的设置按钮：模型、思考强度、审批档位，新对话还有项目。平时只占一个小图标，
+ * 点开从底部拉出面板，先列出各项当前值，点一项再选。开着完全访问时按钮是琥珀色，风险一直看得见。
  *
- * `thinking` 为 null 时不显示思考那一个（新对话还没有设置可查）。`project` 只在 [showProject] 时显示。
+ * `thinking` 为 null 时不列思考那一项（新对话还没有设置可查）。项目只在 [showProject] 时列。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsBar(
+fun ChatSettingsButton(
     options: RemoteOptions,
     model: ModelRef?,
     approvalMode: String,
@@ -71,143 +81,187 @@ fun SettingsBar(
     onProject: (ProjectRef?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var open by remember { mutableStateOf<Sheet?>(null) }
+    val colors = Rb.colors
+    var open by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf<Sheet?>(null) }
     var confirmYolo by remember { mutableStateOf(false) }
     val modelName = options.models.firstOrNull { it.ref == model }?.name ?: model?.modelId ?: ""
+    val yolo = approvalMode == "yolo"
 
-    Row(
+    Box(
         modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(if (yolo) colors.warningTint else colors.raised)
+            .pressable {
+                page = null
+                open = true
+            },
+        contentAlignment = Alignment.Center,
     ) {
-        if (showProject) {
-            SettingChip(RbIcons.Folder, project?.name ?: stringResource(R.string.project_none)) { open = Sheet.Project }
-        }
-        if (modelName.isNotEmpty()) SettingChip(RbIcons.Chip, modelName) { open = Sheet.Model }
-        if (thinking != null) SettingChip(RbIcons.Bulb, thinkingLabel(thinking)) { open = Sheet.Thinking }
-        SettingChip(
-            RbIcons.Shield,
-            approvalLabel(approvalMode),
-            accent = approvalMode == "yolo",
-        ) { open = Sheet.Approval }
+        Icon(
+            RbIcons.Sliders,
+            stringResource(R.string.chat_settings),
+            Modifier.size(20.dp),
+            tint = if (yolo) colors.warning else colors.textSecondary,
+        )
     }
 
     // 确认框放在面板前面：面板关掉时下面会提前返回
     if (confirmYolo) {
         AlertDialog(
             onDismissRequest = { confirmYolo = false },
-            containerColor = Rb.colors.surface,
-            title = { Text(stringResource(R.string.yolo_title), color = Rb.colors.text) },
-            text = { Text(stringResource(R.string.yolo_text), color = Rb.colors.textSecondary) },
+            containerColor = colors.surface,
+            title = { Text(stringResource(R.string.yolo_title), color = colors.text) },
+            text = { Text(stringResource(R.string.yolo_text), color = colors.textSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmYolo = false
                     onApproval("yolo")
-                }) { Text(stringResource(R.string.yolo_confirm), color = Rb.colors.danger) }
+                }) { Text(stringResource(R.string.yolo_confirm), color = colors.danger) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmYolo = false }) {
-                    Text(stringResource(R.string.cancel), color = Rb.colors.textSecondary)
+                    Text(stringResource(R.string.cancel), color = colors.textSecondary)
                 }
             },
         )
     }
 
-    val sheet = open ?: return
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    if (!open) return
+    val close = {
+        open = false
+        page = null
+    }
     ModalBottomSheet(
-        onDismissRequest = { open = null },
-        sheetState = state,
-        containerColor = Rb.colors.surface,
+        onDismissRequest = close,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
         dragHandle = {
             Box(
                 Modifier
                     .padding(top = 10.dp, bottom = 6.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(Rb.colors.borderStrong),
+                    .background(colors.borderStrong),
             )
         },
     ) {
-        when (sheet) {
-            Sheet.Model -> ModelSheet(options, model) {
-                onModel(it)
-                open = null
-            }
-            Sheet.Thinking -> ChoiceSheet(
-                title = stringResource(R.string.sheet_thinking),
-                items = thinkingLevels.map { Choice(it, thinkingLabel(it)) },
-                selected = thinking,
-            ) {
-                onThinking(it)
-                open = null
-            }
-            Sheet.Approval -> ChoiceSheet(
-                title = stringResource(R.string.sheet_approval),
-                items = options.approvalModes.map { Choice(it, approvalLabel(it), approvalDesc(it)) },
-                selected = approvalMode,
-            ) {
-                open = null
-                if (it == "yolo" && approvalMode != "yolo") confirmYolo = true else onApproval(it)
-            }
-            Sheet.Project -> ChoiceSheet(
-                title = stringResource(R.string.sheet_project),
-                items = listOf(Choice("", stringResource(R.string.project_none))) +
-                    options.projects.map { Choice(it.path ?: it.name, it.name, it.path, live = it.connected) },
-                selected = project?.let { it.path ?: it.name } ?: "",
-            ) { key ->
-                onProject(options.projects.firstOrNull { (it.path ?: it.name) == key }?.ref)
-                open = null
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                val forward = targetState != null
+                (slideInHorizontally { if (forward) it / 3 else -it / 3 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { if (forward) -it / 3 else it / 3 } + fadeOut())
+            },
+            label = "settingsPage",
+        ) { current ->
+            when (current) {
+                null -> Overview(
+                    rows = buildList {
+                        if (showProject) {
+                            add(SettingRow(Sheet.Project, RbIcons.Folder, stringResource(R.string.sheet_project), project?.name ?: stringResource(R.string.project_none)))
+                        }
+                        if (modelName.isNotEmpty()) add(SettingRow(Sheet.Model, RbIcons.Chip, stringResource(R.string.sheet_model), modelName))
+                        if (thinking != null) add(SettingRow(Sheet.Thinking, RbIcons.Bulb, stringResource(R.string.sheet_thinking), thinkingLabel(thinking)))
+                        add(SettingRow(Sheet.Approval, RbIcons.Shield, stringResource(R.string.sheet_approval), approvalLabel(approvalMode), accent = yolo))
+                    },
+                    onOpen = { page = it },
+                )
+                Sheet.Model -> ModelSheet(options, model, onBack = { page = null }) {
+                    onModel(it)
+                    close()
+                }
+                Sheet.Thinking -> ChoiceSheet(
+                    title = stringResource(R.string.sheet_thinking),
+                    items = thinkingLevels.map { Choice(it, thinkingLabel(it)) },
+                    selected = thinking,
+                    onBack = { page = null },
+                ) {
+                    onThinking(it)
+                    close()
+                }
+                Sheet.Approval -> ChoiceSheet(
+                    title = stringResource(R.string.sheet_approval),
+                    items = options.approvalModes.map { Choice(it, approvalLabel(it), approvalDesc(it)) },
+                    selected = approvalMode,
+                    onBack = { page = null },
+                ) {
+                    close()
+                    if (it == "yolo" && !yolo) confirmYolo = true else onApproval(it)
+                }
+                Sheet.Project -> ChoiceSheet(
+                    title = stringResource(R.string.sheet_project),
+                    items = listOf(Choice("", stringResource(R.string.project_none))) +
+                        options.projects.map { Choice(it.path ?: it.name, it.name, it.path, live = it.connected) },
+                    selected = project?.let { it.path ?: it.name } ?: "",
+                    onBack = { page = null },
+                ) { key ->
+                    onProject(options.projects.firstOrNull { (it.path ?: it.name) == key }?.ref)
+                    close()
+                }
             }
         }
     }
 }
 
+private class SettingRow(val sheet: Sheet, val icon: ImageVector, val label: String, val value: String, val accent: Boolean = false)
+
+/** 面板第一页：每项一行，右边是当前值 */
 @Composable
-private fun SettingChip(icon: ImageVector, label: String, accent: Boolean = false, onClick: () -> Unit) {
+private fun Overview(rows: List<SettingRow>, onOpen: (Sheet) -> Unit) {
     val colors = Rb.colors
-    val tint = if (accent) colors.warning else colors.textSecondary
-    Row(
-        Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (accent) colors.warningTint else colors.surface)
-            .border(1.dp, if (accent) colors.warning.copy(alpha = 0.35f) else colors.border, RoundedCornerShape(16.dp))
-            .pressable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(15.dp), tint = tint)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (accent) colors.warning else colors.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 180.dp),
-        )
+    Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+        SheetTitle(stringResource(R.string.chat_settings))
+        rows.forEach { row ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .pressable { onOpen(row.sheet) }
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(row.icon, null, Modifier.size(20.dp), tint = if (row.accent) colors.warning else colors.textSecondary)
+                Spacer(Modifier.width(16.dp))
+                Text(row.label, style = MaterialTheme.typography.bodyLarge, color = colors.text, modifier = Modifier.weight(1f))
+                Text(
+                    row.value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (row.accent) colors.warning else colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 180.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Icon(RbIcons.Chevron, null, Modifier.size(16.dp), tint = colors.textMuted)
+            }
+        }
     }
 }
 
 private data class Choice(val key: String, val label: String, val detail: String? = null, val live: Boolean = false)
 
 @Composable
-private fun SheetTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleLarge,
-        color = Rb.colors.text,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
-    )
+private fun SheetTitle(text: String, onBack: (() -> Unit)? = null) {
+    Row(
+        Modifier.padding(start = if (onBack != null) 8.dp else 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) IconAction(RbIcons.Back, stringResource(R.string.back), onBack)
+        Text(text, style = MaterialTheme.typography.titleLarge, color = Rb.colors.text)
+    }
 }
 
 @Composable
-private fun ChoiceSheet(title: String, items: List<Choice>, selected: String?, onPick: (String) -> Unit) {
+private fun ChoiceSheet(
+    title: String,
+    items: List<Choice>,
+    selected: String?,
+    onBack: () -> Unit,
+    onPick: (String) -> Unit,
+) {
     LazyColumn(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
-        item { SheetTitle(title) }
+        item { SheetTitle(title, onBack) }
         items(items, key = { it.key }) { choice ->
             ChoiceRow(choice.label, choice.detail, choice.key == selected, live = choice.live) { onPick(choice.key) }
         }
@@ -215,10 +269,10 @@ private fun ChoiceSheet(title: String, items: List<Choice>, selected: String?, o
 }
 
 @Composable
-private fun ModelSheet(options: RemoteOptions, selected: ModelRef?, onPick: (ModelRef) -> Unit) {
+private fun ModelSheet(options: RemoteOptions, selected: ModelRef?, onBack: () -> Unit, onPick: (ModelRef) -> Unit) {
     val groups = options.models.groupBy { it.providerName.ifBlank { it.providerId } }
-    LazyColumn(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
-        item { SheetTitle(stringResource(R.string.sheet_model)) }
+    LazyColumn(Modifier.navigationBarsPadding().padding(bottom = 12.dp).heightIn(max = 560.dp)) {
+        item { SheetTitle(stringResource(R.string.sheet_model), onBack) }
         groups.forEach { (provider, models) ->
             item(key = "h-$provider") {
                 Text(

@@ -309,8 +309,9 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         if (canOperate) {
             val opts = options
             val settings = state.settings
-            if (opts != null && (chatId == null || settings != null)) {
-                SettingsBar(
+            val settingsButton: (@Composable () -> Unit)? = if (opts != null && (chatId == null || settings != null)) {
+                {
+                ChatSettingsButton(
                     options = opts,
                     model = if (chatId == null) draftModel ?: opts.defaultModel else settings?.model,
                     approvalMode = if (chatId == null) draftApproval ?: opts.defaultApprovalMode else settings!!.approvalMode,
@@ -340,11 +341,14 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                         }
                     },
                     onProject = { draftProject = it },
-                    modifier = Modifier.padding(top = 4.dp),
                 )
+                }
+            } else {
+                null
             }
             Composer(
                 value = draft,
+                leading = settingsButton,
                 onValueChange = { draft = it },
                 running = state.running && chatId != null,
                 sending = sending,
@@ -608,6 +612,7 @@ private fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     autoFocus: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
 ) {
     val colors = Rb.colors
     val focus = remember { FocusRequester() }
@@ -620,9 +625,13 @@ private fun Composer(
             .clip(RoundedCornerShape(26.dp))
             .background(colors.surface)
             .border(1.dp, colors.border, RoundedCornerShape(26.dp))
-            .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = if (leading != null) 6.dp else 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(10.dp))
+        }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,

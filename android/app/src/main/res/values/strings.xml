@@ -111,4 +111,5 @@
     <string name="search_empty">No matching chats</string>
     <string name="image">Image</string>
     <string name="close">Close</string>
+    <string name="chat_settings">Chat settings</string>
 </resources>
