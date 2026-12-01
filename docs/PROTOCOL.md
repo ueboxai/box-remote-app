@@ -72,7 +72,7 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact"]
 }
 ```
 
@@ -221,6 +221,16 @@ the desktop as if typed there.
   "project": { "name": "Pixel Runner", "path": "D:/games/pixel" }
 }
 ```
+
+With feature `skills`, `/rc/options` also has `"skills": [{ "name", "description" }]`, the skills
+enabled on the host. Writing `$<name>` in a message uses that skill. A message starting with
+`/goal ` or `/team ` starts goal or team mode, the same as on the desktop.
+
+With feature `compact`, the chat settings also have
+`"contextUsage": { "tokens": 168400, "contextWindow": 200000 }` (or `null` before the first run), and
+`POST /rc/chats/<id>/compact` (`operate`) compacts the context. It returns
+`{ "tokensBefore", "tokensAfter", "contextWindow" }`, or `409` with `error` set to `busy`, `empty`,
+`too-short`, `already-compact`, `summary-failed` or `error`.
 
 `POST /rc/chats/<id>/settings` (`operate`) with any of `model`, `approvalMode`, `thinkingLevel`.
 Changing the model while the chat is running returns `409 { "error": "busy" }`. Clients should

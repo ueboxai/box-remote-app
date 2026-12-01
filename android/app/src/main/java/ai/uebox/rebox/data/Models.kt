@@ -124,7 +124,21 @@ data class RemoteOptions(
     val approvalModes: List<String> = APPROVAL_MODES,
     val defaultApprovalMode: String = "auto-edit",
     val projects: List<ProjectOption> = emptyList(),
+    val skills: List<SkillRef> = emptyList(),
 )
+
+/** 电脑上开着的技能：消息里写 `$名字` 就用上它 */
+@Serializable
+data class SkillRef(val name: String, val description: String = "")
+
+/** 上下文用量（token） */
+@Serializable
+data class ContextUsage(val tokens: Long, val contextWindow: Long) {
+    val fraction: Float get() = if (contextWindow > 0) (tokens.toFloat() / contextWindow).coerceIn(0f, 1f) else 0f
+}
+
+@Serializable
+data class CompactResult(val tokensAfter: Long = 0, val contextWindow: Long = 0)
 
 /** `GET /rc/chats/:id/settings` */
 @Serializable
@@ -134,6 +148,7 @@ data class ChatSettings(
     val thinkingLevel: String = "auto",
     val thinkingLevels: List<String> = listOf("auto"),
     val project: ProjectRef? = null,
+    val contextUsage: ContextUsage? = null,
 )
 
 val APPROVAL_MODES = listOf("read-only", "ask", "auto-edit", "yolo")

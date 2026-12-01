@@ -2,6 +2,7 @@ package ai.uebox.rebox.net
 
 import ai.uebox.rebox.data.ChatDetailResponse
 import ai.uebox.rebox.data.ChatSettings
+import ai.uebox.rebox.data.CompactResult
 import ai.uebox.rebox.data.HostInfo
 import ai.uebox.rebox.data.ModelRef
 import ai.uebox.rebox.data.ProjectRef
@@ -171,6 +172,10 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         val body = call("POST", "/rc/chats/${enc(chatId)}/send", payload.toString())
         return runCatching { json.decodeFromString<SendResult>(body).data?.steered == true }.getOrDefault(false)
     }
+
+    /** 压缩上下文，回压完的用量 */
+    suspend fun compact(chatId: String): CompactResult =
+        json.decodeFromString(call("POST", "/rc/chats/${enc(chatId)}/compact", "{}"))
 
     suspend fun regenerate(chatId: String, messageId: String) {
         call("POST", "/rc/chats/${enc(chatId)}/regenerate", buildJsonObject { put("messageId", messageId) }.toString())

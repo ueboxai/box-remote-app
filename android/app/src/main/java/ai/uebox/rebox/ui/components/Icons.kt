@@ -117,6 +117,23 @@ object RbIcons {
         moveTo(12f, 3f); lineTo(20f, 7.5f); lineTo(20f, 16.5f); lineTo(12f, 21f); lineTo(4f, 16.5f); lineTo(4f, 7.5f); close()
         moveTo(4f, 7.5f); lineTo(12f, 12f); lineTo(20f, 7.5f); moveTo(12f, 12f); lineTo(12f, 21f)
     }
+    val Target = icon("target") {
+        moveTo(3.5f, 12f); arcTo(8.5f, 8.5f, 0f, false, false, 20.5f, 12f); arcTo(8.5f, 8.5f, 0f, false, false, 3.5f, 12f); close()
+        moveTo(8f, 12f); arcTo(4f, 4f, 0f, false, false, 16f, 12f); arcTo(4f, 4f, 0f, false, false, 8f, 12f); close()
+    }
+    val Team = icon("team") {
+        moveTo(6f, 8.5f); arcTo(3f, 3f, 0f, false, false, 12f, 8.5f); arcTo(3f, 3f, 0f, false, false, 6f, 8.5f); close()
+        moveTo(3f, 19f); quadTo(3f, 14f, 9f, 14f); quadTo(15f, 14f, 15f, 19f)
+        moveTo(15f, 5.6f); quadTo(18f, 5.8f, 18f, 8.5f); quadTo(18f, 11.2f, 15f, 11.4f)
+        moveTo(17f, 14.3f); quadTo(21f, 15f, 21f, 19f)
+    }
+    val Spark = icon("spark") {
+        moveTo(12f, 3f); quadTo(13f, 11f, 21f, 12f); quadTo(13f, 13f, 12f, 21f); quadTo(11f, 13f, 3f, 12f); quadTo(11f, 11f, 12f, 3f); close()
+    }
+    val Gauge = icon("gauge") {
+        moveTo(4f, 17f); arcTo(8.5f, 8.5f, 0f, true, true, 20f, 17f)
+        moveTo(12f, 14f); lineTo(16f, 9f)
+    }
     val Plus = icon("plus") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
     val Check = icon("check") { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) }
     val Close = icon("close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }

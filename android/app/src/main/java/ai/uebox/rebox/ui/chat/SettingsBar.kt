@@ -1,5 +1,9 @@
 package ai.uebox.rebox.ui.chat
 
+import ai.uebox.rebox.data.ContextUsage
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
+import kotlin.math.roundToInt
 import ai.uebox.rebox.R
 import ai.uebox.rebox.data.ModelRef
 import ai.uebox.rebox.data.ProjectRef
@@ -80,6 +84,9 @@ fun ChatSettingsButton(
     onApproval: (String) -> Unit,
     onProject: (ProjectRef?) -> Unit,
     modifier: Modifier = Modifier,
+    context: ContextUsage? = null,
+    compacting: Boolean = false,
+    onCompact: (() -> Unit)? = null,
 ) {
     val colors = Rb.colors
     var open by remember { mutableStateOf(false) }
@@ -167,6 +174,9 @@ fun ChatSettingsButton(
                         add(SettingRow(Sheet.Approval, RbIcons.Shield, stringResource(R.string.sheet_approval), approvalLabel(approvalMode), accent = yolo))
                     },
                     onOpen = { page = it },
+                    footer = context?.let { usage ->
+                        { ContextRow(usage, compacting, onCompact) }
+                    },
                 )
                 Sheet.Model -> ModelSheet(options, model, onBack = { page = null }) {
                     onModel(it)
@@ -209,7 +219,7 @@ private class SettingRow(val sheet: Sheet, val icon: ImageVector, val label: Str
 
 /** 面板第一页：每项一行，右边是当前值 */
 @Composable
-private fun Overview(rows: List<SettingRow>, onOpen: (Sheet) -> Unit) {
+private fun Overview(rows: List<SettingRow>, onOpen: (Sheet) -> Unit, footer: (@Composable () -> Unit)? = null) {
     val colors = Rb.colors
     Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
         SheetTitle(stringResource(R.string.chat_settings))
@@ -236,7 +246,66 @@ private fun Overview(rows: List<SettingRow>, onOpen: (Sheet) -> Unit) {
                 Icon(RbIcons.Chevron, null, Modifier.size(16.dp), tint = colors.textMuted)
             }
         }
+        footer?.invoke()
     }
+}
+
+/** 上下文用了多少，旁边一个压缩按钮 */
+@Composable
+private fun ContextRow(usage: ContextUsage, compacting: Boolean, onCompact: (() -> Unit)?) {
+    val colors = Rb.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(RbIcons.Gauge, null, Modifier.size(20.dp), tint = colors.textSecondary)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.context_label), style = MaterialTheme.typography.bodyLarge, color = colors.text, modifier = Modifier.weight(1f))
+                Text(
+                    "${(usage.fraction * 100).roundToInt()}% · ${shortTokens(usage.tokens)} / ${shortTokens(usage.contextWindow)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { usage.fraction },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                color = if (usage.fraction >= 0.8f) colors.warning else colors.text,
+                trackColor = colors.border,
+                drawStopIndicator = {},
+                gapSize = 0.dp,
+            )
+        }
+        if (onCompact != null) {
+            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(colors.raised)
+                    .pressable(enabled = !compacting, onClick = onCompact)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (compacting) {
+                    CircularProgressIndicator(Modifier.size(16.dp), color = colors.text, strokeWidth = 2.dp)
+                } else {
+                    Text(stringResource(R.string.compact), style = MaterialTheme.typography.labelLarge, color = colors.text)
+                }
+            }
+        }
+    }
+}
+
+/** 123456 → 123K，1234567 → 1.2M */
+private fun shortTokens(value: Long): String = when {
+    value >= 1_000_000 -> String.format(java.util.Locale.ROOT, "%.1fM", value / 1_000_000.0).replace(".0M", "M")
+    value >= 1_000 -> "${(value / 1000.0).roundToInt()}K"
+    else -> value.toString()
 }
 
 private data class Choice(val key: String, val label: String, val detail: String? = null, val live: Boolean = false)

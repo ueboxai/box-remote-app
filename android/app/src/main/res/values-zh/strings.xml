@@ -134,4 +134,12 @@
     <string name="output_play">播放</string>
     <string name="output_pause">暂停</string>
     <string name="output_no_app">手机上没有能打开它的应用</string>
+    <string name="mode_goal">目标模式</string>
+    <string name="mode_team">团队模式</string>
+    <string name="skills_title">技能</string>
+    <string name="context_label">上下文</string>
+    <string name="compact">压缩</string>
+    <string name="compacted">已压缩</string>
+    <string name="compact_too_short">对话还短，不用压缩</string>
+    <string name="compact_already">刚压缩过</string>
 </resources>

@@ -63,7 +63,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact"]
 }
 ```
 
@@ -178,6 +178,10 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 
 `GET /rc/chats/<id>/settings`：这条对话的 `model`、`approvalMode`、`thinkingLevel`、当前模型支持的 `thinkingLevels`
 （含 `auto`）、`project`。
+
+有能力 `skills` 时，`/rc/options` 还带 `"skills": [{ "name", "description" }]`，是电脑上开着的技能。消息里写 `$<名字>` 就用上它。消息以 `/goal ` 或 `/team ` 开头时进入目标模式或团队模式，和桌面上一样。
+
+有能力 `compact` 时，对话设置里还带 `"contextUsage": { "tokens": 168400, "contextWindow": 200000 }`（还没跑过是 `null`），`POST /rc/chats/<id>/compact`（`operate`）压缩上下文，回 `{ "tokensBefore", "tokensAfter", "contextWindow" }`；没压成时回 `409`，`error` 是 `busy`、`empty`、`too-short`、`already-compact`、`summary-failed` 或 `error`。
 
 `POST /rc/chats/<id>/settings`（`operate`）：带 `model`、`approvalMode`、`thinkingLevel` 中任意几项。
 对话正在跑时换模型回 `409 { "error": "busy" }`。`yolo` 由客户端先向用户确认再发。

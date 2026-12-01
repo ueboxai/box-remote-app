@@ -269,6 +269,10 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     }
 
     val uploadWait = stringResource(R.string.upload_wait)
+    var compacting by remember(chatId) { mutableStateOf(false) }
+    val compactedText = stringResource(R.string.compacted)
+    val compactTooShort = stringResource(R.string.compact_too_short)
+    val compactAlready = stringResource(R.string.compact_already)
     fun send() {
         val text = draft.trim()
         if ((text.isEmpty() && attachments.isEmpty()) || sending) return
@@ -336,6 +340,24 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                     }
                 },
                 onProject = { draftProject = it },
+                context = settings?.contextUsage,
+                compacting = compacting,
+                onCompact = if (chatId != null && "compact" in features && !state.running) {
+                    {
+                        compacting = true
+                        scope.launch {
+                            toast = when (val error = remote.compact(chatId)) {
+                                null -> compactedText
+                                "too-short", "empty" -> compactTooShort
+                                "already-compact" -> compactAlready
+                                else -> describe(error)
+                            }
+                            compacting = false
+                        }
+                    }
+                } else {
+                    null
+                },
             )
             }
         } else {
@@ -477,22 +499,17 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         }
 
         if (canOperate) {
-            val canAttach = "upload" in features
             Composer(
-                leading = if (canAttach) {
-                    {
-                        Box(
-                            Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .pressable { attachOpen = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(RbIcons.Plus, stringResource(R.string.attach), Modifier.size(22.dp), tint = colors.textSecondary)
-                        }
+                leading = {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .pressable { attachOpen = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(RbIcons.Plus, stringResource(R.string.attach), Modifier.size(22.dp), tint = colors.textSecondary)
                     }
-                } else {
-                    null
                 },
                 top = if (attachments.isNotEmpty()) {
                     {
@@ -541,6 +558,12 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     if (attachOpen) {
         AttachSheet(
             onDismiss = { attachOpen = false },
+            canAttach = "upload" in features,
+            skills = options?.skills.orEmpty(),
+            onInsert = { prefix ->
+                attachOpen = false
+                draft = prefix + draft.trimStart()
+            },
             onCamera = {
                 attachOpen = false
                 if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) ==

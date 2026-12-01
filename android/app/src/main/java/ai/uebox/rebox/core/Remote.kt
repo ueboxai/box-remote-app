@@ -6,6 +6,7 @@ import ai.uebox.rebox.data.OutputRef
 import android.content.ContentResolver
 import android.util.Base64
 import ai.uebox.rebox.data.ChatSettings
+import ai.uebox.rebox.data.ContextUsage
 import ai.uebox.rebox.data.TimelineItem
 import ai.uebox.rebox.data.ModelRef
 import ai.uebox.rebox.data.ProjectRef
@@ -365,6 +366,14 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     suspend fun answer(chatId: String, toolCallId: String, action: String, answers: List<String>?): String? = act {
         it.answer(chatId, toolCallId, action, answers)
         dropPending(chatId, toolCallId)
+    }
+
+    /** 压缩这条对话的上下文；成功后面板上的用量跟着变 */
+    suspend fun compact(chatId: String): String? = act { api ->
+        val result = api.compact(chatId)
+        stateOf(chatId).update { state ->
+            state.copy(settings = state.settings?.copy(contextUsage = ContextUsage(result.tokensAfter, result.contextWindow)))
+        }
     }
 
     // ── 回退 ──────────────────────────────────────────────────────────────

@@ -134,4 +134,12 @@
     <string name="output_play">Play</string>
     <string name="output_pause">Pause</string>
     <string name="output_no_app">No app on this phone can open it</string>
+    <string name="mode_goal">Goal mode</string>
+    <string name="mode_team">Team mode</string>
+    <string name="skills_title">Skills</string>
+    <string name="context_label">Context</string>
+    <string name="compact">Compact</string>
+    <string name="compacted">Compacted</string>
+    <string name="compact_too_short">Too short to compact</string>
+    <string name="compact_already">Already compacted</string>
 </resources>

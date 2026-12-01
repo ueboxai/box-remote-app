@@ -1,5 +1,9 @@
 package ai.uebox.rebox.ui.chat
 
+import ai.uebox.rebox.data.SkillRef
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontFamily
 import ai.uebox.rebox.R
 import ai.uebox.rebox.core.Attachment
 import ai.uebox.rebox.data.ChatMessage
@@ -59,10 +63,18 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** 「+」弹出来的：拍照、照片、文件 */
+/** 「+」弹出来的：拍照、照片、文件，下面是目标 / 团队模式和技能（点了插进输入框开头） */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AttachSheet(onDismiss: () -> Unit, onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit) {
+fun AttachSheet(
+    onDismiss: () -> Unit,
+    canAttach: Boolean,
+    onCamera: () -> Unit,
+    onPhotos: () -> Unit,
+    onFiles: () -> Unit,
+    skills: List<SkillRef>,
+    onInsert: (String) -> Unit,
+) {
     val colors = Rb.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -78,16 +90,65 @@ fun AttachSheet(onDismiss: () -> Unit, onCamera: () -> Unit, onPhotos: () -> Uni
             )
         },
     ) {
-        Row(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
         ) {
-            AttachTile(RbIcons.Camera, stringResource(R.string.attach_camera), onCamera, Modifier.weight(1f))
-            AttachTile(RbIcons.Photo, stringResource(R.string.attach_photos), onPhotos, Modifier.weight(1f))
-            AttachTile(RbIcons.File, stringResource(R.string.attach_files), onFiles, Modifier.weight(1f))
+            if (canAttach) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AttachTile(RbIcons.Camera, stringResource(R.string.attach_camera), onCamera, Modifier.weight(1f))
+                    AttachTile(RbIcons.Photo, stringResource(R.string.attach_photos), onPhotos, Modifier.weight(1f))
+                    AttachTile(RbIcons.File, stringResource(R.string.attach_files), onFiles, Modifier.weight(1f))
+                }
+            }
+            InsertRow(RbIcons.Target, stringResource(R.string.mode_goal), code = "/goal") { onInsert("/goal ") }
+            InsertRow(RbIcons.Team, stringResource(R.string.mode_team), code = "/team") { onInsert("/team ") }
+            if (skills.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.skills_title),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
+                )
+                skills.forEach { skill ->
+                    InsertRow(RbIcons.Spark, skill.name, detail = skill.description.takeIf { it.isNotBlank() }) {
+                        onInsert("\$${skill.name} ")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InsertRow(icon: ImageVector, label: String, code: String? = null, detail: String? = null, onClick: () -> Unit) {
+    val colors = Rb.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = colors.textSecondary)
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail != null) {
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (code != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(code, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = colors.textMuted)
         }
     }
 }
