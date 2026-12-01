@@ -61,6 +61,30 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,7 +101,45 @@ fun ChatListScreen(
     val link by remote.link.collectAsStateWithLifecycle()
     val chats by remote.chats.collectAsStateWithLifecycle()
     val loading by remote.chatsLoading.collectAsStateWithLifecycle()
+    val features by remote.features.collectAsStateWithLifecycle()
+    val canManage = host?.canOperate == true && "manage" in features
     var firstLoad by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var acting by remember { mutableStateOf<ChatSummary?>(null) }
+    var renaming by remember { mutableStateOf<ChatSummary?>(null) }
+    var deleting by remember { mutableStateOf<ChatSummary?>(null) }
+    var archived by remember { mutableStateOf<ChatSummary?>(null) }
+    val visible = remember(chats, query) {
+        val q = query.trim()
+        if (q.isEmpty()) {
+            chats
+        } else {
+            chats.filter { chat ->
+                listOfNotNull(chat.title, chat.preview, chat.project).any { it.contains(q, ignoreCase = true) }
+            }
+        }
+    }
+
+    // 返回键先收起搜索
+    BackHandler(enabled = searching) {
+        searching = false
+        query = ""
+    }
+
+    fun archive(chat: ChatSummary) {
+        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+        archived = chat
+        scope.launch { remote.archive(chat.id) }
+    }
+    LaunchedEffect(archived) {
+        if (archived != null) {
+            delay(4000)
+            archived = null
+        }
+    }
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 40 } }
 
@@ -98,18 +160,31 @@ fun ChatListScreen(
                     .padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BrandMark(20.dp)
-                Spacer(Modifier.width(10.dp))
-                val alpha by animateFloatAsState(if (collapsed) 1f else 0f, label = "title")
-                Text(
-                    stringResource(R.string.chats_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.text,
-                    modifier = Modifier
-                        .weight(1f)
-                        .alpha(alpha),
-                )
-                IconAction(RbIcons.Sliders, stringResource(R.string.settings), onSettings)
+                if (searching) {
+                    SearchField(
+                        query,
+                        onChange = { query = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconAction(RbIcons.Close, stringResource(R.string.close), {
+                        searching = false
+                        query = ""
+                    })
+                } else {
+                    BrandMark(20.dp)
+                    Spacer(Modifier.width(10.dp))
+                    val alpha by animateFloatAsState(if (collapsed) 1f else 0f, label = "title")
+                    Text(
+                        stringResource(R.string.chats_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.text,
+                        modifier = Modifier
+                            .weight(1f)
+                            .alpha(alpha),
+                    )
+                    IconAction(RbIcons.Search, stringResource(R.string.search_hint), { searching = true })
+                    IconAction(RbIcons.Sliders, stringResource(R.string.settings), onSettings)
+                }
             }
 
             PullToRefreshBox(
@@ -122,7 +197,7 @@ fun ChatListScreen(
                     contentPadding = PaddingValues(bottom = 120.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    item {
+                    if (!searching) item {
                         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp)) {
                             Text(
                                 stringResource(R.string.chats_title),
@@ -136,18 +211,36 @@ fun ChatListScreen(
                     if (link == LinkState.Unauthorized) {
                         item { RepairBanner(onRepair) }
                     }
-                    if (chats.isEmpty() && !loading) {
+                    if (visible.isEmpty() && !loading) {
                         item {
                             Text(
-                                stringResource(R.string.chats_empty),
+                                stringResource(if (query.isBlank()) R.string.chats_empty else R.string.search_empty),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textMuted,
                                 modifier = Modifier.padding(20.dp),
                             )
                         }
                     }
-                    items(chats, key = { it.id }) { chat ->
-                        ChatRow(chat, onClick = { onOpenChat(chat.id) }, modifier = Modifier.animateItem())
+                    items(visible, key = { it.id }) { chat ->
+                        val row = @Composable {
+                            ChatRow(
+                                chat,
+                                onClick = { onOpenChat(chat.id) },
+                                onLongClick = if (canManage) {
+                                    {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        acting = chat
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        if (canManage) {
+                            SwipeToArchive(onArchive = { archive(chat) }, modifier = Modifier.animateItem()) { row() }
+                        } else {
+                            Box(Modifier.animateItem()) { row() }
+                        }
                     }
                 }
             }
@@ -176,7 +269,244 @@ fun ChatListScreen(
                 Text(stringResource(R.string.chat_new), style = MaterialTheme.typography.labelLarge, color = colors.onInverse)
             }
         }
+
+        AnimatedVisibility(
+            visible = archived != null,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 16.dp, bottom = 24.dp),
+        ) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.inverse)
+                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.chat_archived), style = MaterialTheme.typography.bodyMedium, color = colors.onInverse)
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = {
+                    val chat = archived ?: return@TextButton
+                    archived = null
+                    scope.launch { remote.unarchive(chat) }
+                }) { Text(stringResource(R.string.undo), color = colors.onInverse, style = MaterialTheme.typography.labelLarge) }
+            }
+        }
     }
+
+    acting?.let { chat ->
+        ChatActions(
+            chat,
+            onDismiss = { acting = null },
+            onRename = {
+                acting = null
+                renaming = chat
+            },
+            onPin = {
+                acting = null
+                scope.launch { remote.pin(chat.id, !chat.pinned) }
+            },
+            onArchive = {
+                acting = null
+                archive(chat)
+            },
+            onDelete = {
+                acting = null
+                deleting = chat
+            },
+        )
+    }
+
+    renaming?.let { chat ->
+        RenameDialog(chat.title, onDismiss = { renaming = null }) { title ->
+            renaming = null
+            scope.launch { remote.rename(chat.id, title) }
+        }
+    }
+
+    deleting?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            containerColor = colors.surface,
+            title = { Text(stringResource(R.string.delete_title), color = colors.text) },
+            text = { Text(chat.title, color = colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = null
+                    scope.launch { remote.delete(chat.id) }
+                }) { Text(stringResource(R.string.chat_delete), color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.cancel), color = colors.textSecondary) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val colors = Rb.colors
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(
+        modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(colors.raised)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(RbIcons.Search, null, Modifier.size(18.dp), tint = colors.textMuted)
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+            cursorBrush = SolidColor(colors.text),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focus),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text(stringResource(R.string.search_hint), style = MaterialTheme.typography.bodyLarge, color = colors.textMuted)
+                    }
+                    inner()
+                }
+            },
+        )
+    }
+}
+
+/** 左滑归档 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeToArchive(onArchive: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val colors = Rb.colors
+    val state = rememberSwipeToDismissBoxState()
+    SwipeToDismissBox(
+        state = state,
+        modifier = modifier,
+        enableDismissFromStartToEnd = false,
+        onDismiss = { if (it == SwipeToDismissBoxValue.EndToStart) onArchive() },
+        backgroundContent = {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(colors.raised)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(RbIcons.Archive, null, Modifier.size(20.dp), tint = colors.textSecondary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.chat_archive), style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+                }
+            }
+        },
+    ) {
+        Box(Modifier.background(colors.page)) { content() }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatActions(
+    chat: ChatSummary,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onPin: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = Rb.colors
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.borderStrong),
+            )
+        },
+    ) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(
+                chat.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp),
+            )
+            ActionRow(RbIcons.Pencil, stringResource(R.string.chat_rename), onClick = onRename)
+            ActionRow(RbIcons.Pin, stringResource(if (chat.pinned) R.string.chat_unpin else R.string.chat_pin), onClick = onPin)
+            ActionRow(RbIcons.Archive, stringResource(R.string.chat_archive), onClick = onArchive)
+            ActionRow(RbIcons.Trash, stringResource(R.string.chat_delete), danger = true, onClick = onDelete)
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
+    val colors = Rb.colors
+    val tint = if (danger) colors.danger else colors.text
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = tint)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = tint)
+    }
+}
+
+@Composable
+private fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    val colors = Rb.colors
+    var text by remember { mutableStateOf(TextFieldValue(current, TextRange(0, current.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = { Text(stringResource(R.string.chat_rename), color = colors.text) },
+        text = {
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+                cursorBrush = SolidColor(colors.text),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.raised)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(text.text.trim()) },
+                enabled = text.text.isNotBlank(),
+            ) { Text(stringResource(R.string.save), color = colors.text) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = colors.textSecondary) }
+        },
+    )
 }
 
 @Composable
@@ -203,12 +533,12 @@ private fun RepairBanner(onRepair: () -> Unit) {
 }
 
 @Composable
-private fun ChatRow(chat: ChatSummary, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ChatRow(chat: ChatSummary, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val colors = Rb.colors
     Row(
         modifier
             .fillMaxWidth()
-            .pressable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -217,6 +547,9 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit, modifier: Modifier =
                 if (chat.running) {
                     PulseDot(colors.success, pulsing = true)
                     Spacer(Modifier.width(8.dp))
+                } else if (chat.pinned) {
+                    Icon(RbIcons.Pin, null, Modifier.size(14.dp), tint = colors.textMuted)
+                    Spacer(Modifier.width(6.dp))
                 }
                 Text(
                     chat.title,

@@ -5,6 +5,8 @@ import ai.uebox.rebox.R
 import ai.uebox.rebox.core.ChatState
 import ai.uebox.rebox.core.LinkState
 import ai.uebox.rebox.data.ChatMessage
+import ai.uebox.rebox.data.ModelRef
+import ai.uebox.rebox.data.ProjectRef
 import ai.uebox.rebox.data.RunEvent
 import ai.uebox.rebox.ui.components.BrandMark
 import ai.uebox.rebox.ui.components.ButtonKind
@@ -107,7 +109,12 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     val chats by remote.chats.collectAsStateWithLifecycle()
     val title = chats.firstOrNull { it.id == chatId }?.title ?: stringResource(R.string.chat_new)
     val canOperate = host?.canOperate == true
+    val options by remote.options.collectAsStateWithLifecycle()
     var draft by remember(chatId) { mutableStateOf("") }
+    // 新对话发第一句之前，设置先记在手机上，发的时候一起带过去
+    var draftModel by remember { mutableStateOf<ModelRef?>(null) }
+    var draftApproval by remember { mutableStateOf<String?>(null) }
+    var draftProject by remember { mutableStateOf<ProjectRef?>(null) }
     var sending by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
@@ -115,6 +122,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     val errBusy = stringResource(R.string.err_busy)
     val errOffline = stringResource(R.string.err_offline)
     val errGeneric = stringResource(R.string.err_generic)
+    val errSettingsBusy = stringResource(R.string.settings_busy)
     fun describe(code: String?): String? = when (code) {
         null -> null
         "busy" -> errBusy
@@ -122,7 +130,14 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         else -> errGeneric
     }
 
-    LaunchedEffect(chatId) { chatId?.let(remote::loadChat) }
+    LaunchedEffect(chatId) {
+        chatId?.let(remote::loadChat)
+        chatId?.let(remote::loadSettings)
+    }
+    // 开新对话时刷一下选项：电脑上刚加的模型、刚建的项目要能选到
+    LaunchedEffect(chatId == null) { if (chatId == null) remote.reloadOptions() }
+    // 一轮跑完，设置可能在桌面上被改过
+    LaunchedEffect(state.running) { if (!state.running) chatId?.let(remote::loadSettings) }
 
     // 有新内容就滚到底（列表是倒序的，0 就是最底下）
     val itemCount = state.messages.size + state.pending.size + if (state.running) 1 else 0
@@ -143,7 +158,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         sending = true
         scope.launch {
             if (chatId == null) {
-                remote.newChat(text)
+                remote.newChat(text, draftModel, draftApproval, draftProject)
                     .onSuccess {
                         draft = ""
                         onCreated(it)
@@ -228,11 +243,11 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 }
                 if (state.running) {
                     item(key = "live") {
-                        LiveBlock(state.liveText, state.liveTools, Modifier.animateItem())
+                        LiveBlock(state.liveText, state.liveTools, state.liveSteers, Modifier.animateItem())
                     }
                 }
                 items(state.messages.reversed(), key = { it.id }) { message ->
-                    MessageItem(message, Modifier.animateItem())
+                    MessageItem(message, chatId, Modifier.animateItem())
                 }
                 if (chatId == null && state.messages.isEmpty()) {
                     item(key = "blank") {
@@ -292,6 +307,42 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         }
 
         if (canOperate) {
+            val opts = options
+            val settings = state.settings
+            if (opts != null && (chatId == null || settings != null)) {
+                SettingsBar(
+                    options = opts,
+                    model = if (chatId == null) draftModel ?: opts.defaultModel else settings?.model,
+                    approvalMode = if (chatId == null) draftApproval ?: opts.defaultApprovalMode else settings!!.approvalMode,
+                    thinking = settings?.thinkingLevel,
+                    thinkingLevels = settings?.thinkingLevels ?: emptyList(),
+                    showProject = chatId == null,
+                    project = draftProject,
+                    onModel = { model ->
+                        if (chatId == null) {
+                            draftModel = model
+                        } else {
+                            scope.launch {
+                                val error = remote.setSettings(chatId, model = model)
+                                if (error == "busy") toast = errSettingsBusy else describe(error)?.let { toast = it }
+                            }
+                        }
+                    },
+                    onThinking = { level ->
+                        chatId?.let { id -> scope.launch { describe(remote.setSettings(id, thinkingLevel = level))?.let { toast = it } } }
+                    },
+                    onApproval = { mode ->
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        if (chatId == null) {
+                            draftApproval = mode
+                        } else {
+                            scope.launch { describe(remote.setSettings(chatId, approvalMode = mode))?.let { toast = it } }
+                        }
+                    },
+                    onProject = { draftProject = it },
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             Composer(
                 value = draft,
                 onValueChange = { draft = it },
@@ -321,7 +372,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
 }
 
 @Composable
-private fun MessageItem(message: ChatMessage, modifier: Modifier = Modifier) {
+private fun MessageItem(message: ChatMessage, chatId: String?, modifier: Modifier = Modifier) {
     val colors = Rb.colors
     if (message.isUser) {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
@@ -340,6 +391,9 @@ private fun MessageItem(message: ChatMessage, modifier: Modifier = Modifier) {
         Column(modifier.fillMaxWidth()) {
             ToolRow(message.tools)
             if (message.text.isNotBlank()) Markdown(message.text)
+            if (chatId != null && message.media.isNotEmpty()) {
+                MediaStrip(chatId, message.media, Modifier.padding(top = 12.dp))
+            }
             when (message.outcome) {
                 "stopped" -> Pill(stringResource(R.string.outcome_stopped))
                 "error" -> Pill(stringResource(R.string.outcome_error), tint = colors.danger, background = colors.dangerTint)
@@ -369,7 +423,7 @@ private fun ToolRow(tools: List<String>) {
 }
 
 @Composable
-private fun LiveBlock(text: String, tools: List<String>, modifier: Modifier = Modifier) {
+private fun LiveBlock(text: String, tools: List<String>, steers: List<String>, modifier: Modifier = Modifier) {
     val colors = Rb.colors
     val caret = rememberInfiniteTransition(label = "caret").animateFloat(
         initialValue = 1f,
@@ -391,6 +445,21 @@ private fun LiveBlock(text: String, tools: List<String>, modifier: Modifier = Mo
             }
         } else {
             Markdown(text, caretAlpha = caret.value)
+        }
+        // 跑着的时候插进去的话：贴在这一轮下面，跑完拉回正式记录
+        steers.forEach { steer ->
+            Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.CenterEnd) {
+                Text(
+                    steer,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                    modifier = Modifier
+                        .widthIn(max = 300.dp)
+                        .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
+                        .border(1.dp, colors.border, RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp))
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                )
+            }
         }
     }
 }

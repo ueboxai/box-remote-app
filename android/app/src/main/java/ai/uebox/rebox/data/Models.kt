@@ -36,7 +36,12 @@ data class ChatSummary(
     val preview: String? = null,
     val project: String? = null,
     val running: Boolean = false,
+    val pinned: Boolean = false,
 )
+
+/** 消息里工具产出的一张图。只有编号，按编号去要 */
+@Serializable
+data class MediaRef(val id: String, val kind: String = "image")
 
 @Serializable
 data class ChatMessage(
@@ -44,11 +49,65 @@ data class ChatMessage(
     val role: String,
     val text: String = "",
     val tools: List<String> = emptyList(),
+    val media: List<MediaRef> = emptyList(),
     val status: String? = null,
     val outcome: String? = null,
 ) {
     val isUser: Boolean get() = role == "user"
 }
+
+@Serializable
+data class ModelRef(val providerId: String, val modelId: String)
+
+@Serializable
+data class ModelOption(
+    val providerId: String,
+    val providerName: String = "",
+    val modelId: String,
+    val name: String = modelId,
+    val badge: String? = null,
+) {
+    val ref: ModelRef get() = ModelRef(providerId, modelId)
+}
+
+@Serializable
+data class ProjectRef(val name: String, val path: String? = null)
+
+@Serializable
+data class ProjectOption(val name: String, val path: String? = null, val connected: Boolean = false) {
+    val ref: ProjectRef get() = ProjectRef(name, path)
+}
+
+/** `GET /rc/options` */
+@Serializable
+data class RemoteOptions(
+    val models: List<ModelOption> = emptyList(),
+    val defaultModel: ModelRef? = null,
+    val approvalModes: List<String> = APPROVAL_MODES,
+    val defaultApprovalMode: String = "auto-edit",
+    val projects: List<ProjectOption> = emptyList(),
+)
+
+/** `GET /rc/chats/:id/settings` */
+@Serializable
+data class ChatSettings(
+    val model: ModelRef? = null,
+    val approvalMode: String = "auto-edit",
+    val thinkingLevel: String = "auto",
+    val thinkingLevels: List<String> = listOf("auto"),
+    val project: ProjectRef? = null,
+)
+
+val APPROVAL_MODES = listOf("read-only", "ask", "auto-edit", "yolo")
+
+/** `GET /rc/info` */
+@Serializable
+data class HostInfo(
+    val protocol: Int = 1,
+    val product: Product? = null,
+    val host: String? = null,
+    val features: List<String> = emptyList(),
+)
 
 @Serializable
 data class QuestionOption(val label: String, val description: String = "")
@@ -119,5 +178,8 @@ data class RelayFrame(
     val status: Int = 0,
     val data: String? = null,
     val code: Int = 0,
+    /** 回包是二进制（图）时为 `base64` */
+    val encoding: String? = null,
+    val contentType: String? = null,
 )
 

@@ -4,6 +4,19 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+### Android
+
+- Pick the model, thinking level and approval level per chat; full access asks for confirmation first.
+- New chats can start in a chosen project with a chosen model and approval level.
+- Images produced by tools show as thumbnails and open full screen with zoom.
+- Search, pin, rename, archive (swipe, with undo) and delete chats.
+- Sending while a run is in progress steers that run.
+- Scan a QR code to pair; one link carries every LAN address plus the relay, and the app picks the route.
+
+### Protocol v1 additions
+
+- `/rc/options`, chat settings, chat management, media and `steer`, each behind a feature flag (sections 3.4–3.7).
+
 ### Android 0.1.0
 
 - Pair with a desktop app by link, over LAN or through the relay; pair several computers and switch between them.

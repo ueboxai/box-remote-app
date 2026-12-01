@@ -62,7 +62,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer"]
 }
 ```
 
@@ -112,13 +112,14 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
       "updatedAt": 1764590000000,
       "preview": "已改好，第二跳高度 85%。",
       "project": "Pixel Runner",
-      "running": false
+      "running": false,
+      "pinned": false
     }
   ]
 }
 ```
 
-按时间从新到旧。`preview`、`project` 可省略。`updatedAt` 是 Unix 毫秒。
+置顶的在前，其余按时间从新到旧。`preview`、`project` 可省略。`updatedAt` 是 Unix 毫秒。
 
 `GET /rc/chats/<id>`
 
@@ -135,7 +136,11 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 - `text` 是 Markdown。
 - `tools` 按调用顺序列出工具名。
 - `outcome`（可选）：`stopped` 或 `error`。
+- `media`（可选，能力 `media`）：这条消息里工具产出的图，形如 `[{ "id": "1.0", "kind": "image" }]`。只给编号，不给路径。
 - 对话不存在时 `404 { "error": "notFound" }`。
+
+`GET /rc/chats/<id>/media/<编号>?size=thumb|full`（能力 `media`）回 JPEG，最长边不超过 360 像素（`thumb`，默认）或
+1280 像素（`full`）。主机按这条对话自己的消息认回编号，客户端没法要任意文件。
 
 ### 3.5 操作（需要 `operate` 权限）
 
@@ -155,7 +160,31 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   `offline` / `noWindow` / `timeout`（桌面界面没响应）。不认识的代码按一般失败处理。
 - `400 { "error": "empty" | "badRequest" }`，`413 { "error": "tooLong" }`（文本超过 20000 字）。
 
+有能力 `steer` 时，对话正在跑时 `send` 不回 `busy`，而是把这句话插进这一轮，和在桌面上运行中打字一样。
+
 写操作应和桌面界面走同一条路，手机发的消息在桌面上看起来和在桌面上打的一样。
+
+### 3.6 设置（能力 `settings`）
+
+`GET /rc/options`：可选的模型（`providerId`、`providerName`、`modelId`、`name`、`badge`?）、默认模型、
+审批档位（`read-only`、`ask`、`auto-edit`、`yolo`）和默认档位、项目（`name`、`path`?、`connected`）。
+
+`GET /rc/chats/<id>/settings`：这条对话的 `model`、`approvalMode`、`thinkingLevel`、当前模型支持的 `thinkingLevels`
+（含 `auto`）、`project`。
+
+`POST /rc/chats/<id>/settings`（`operate`）：带 `model`、`approvalMode`、`thinkingLevel` 中任意几项。
+对话正在跑时换模型回 `409 { "error": "busy" }`。`yolo` 由客户端先向用户确认再发。
+
+`POST /rc/chats` 也可以带 `settings`（同上）和 `project`（`{ name, path? }`），在第一轮开跑前生效。
+
+### 3.7 管理对话（能力 `manage`，需要 `operate`）
+
+| 请求                                              | 作用                       |
+| ------------------------------------------------- | -------------------------- |
+| `POST /rc/chats/<id>/rename` `{ "title" }`         | 改名                       |
+| `POST /rc/chats/<id>/pin` `{ "pinned": bool }`     | 置顶或取消                 |
+| `POST /rc/chats/<id>/archive` `{ "archived": bool }` | 归档或恢复               |
+| `POST /rc/chats/<id>/delete`                       | 删除；正在跑时 `409 busy`  |
 
 ## 4. 实时事件
 
@@ -245,7 +274,7 @@ AES-256-GCM。密钥是配对链接里 32 字节的 `k`，每帧随机 12 字节
 | ------------- | ---------- | ------------------------------------------------------- |
 | 主机 → 客户端 | `hello`    | `nonce`                                                 |
 | 客户端 → 主机 | `req`      | `id`、`method`（`GET`/`POST`）、`path`、`headers`、`body`? |
-| 主机 → 客户端 | `res`      | `id`、`status`、`body`                                  |
+| 主机 → 客户端 | `res`      | `id`、`status`、`body`、`encoding`?、`contentType`?      |
 | 客户端 → 主机 | `ws-open`  |                                                         |
 | 客户端 → 主机 | `ws-send`  | `data`                                                  |
 | 主机 → 客户端 | `ws-msg`   | `data`                                                  |
@@ -255,6 +284,7 @@ AES-256-GCM。密钥是配对链接里 32 字节的 `k`，每帧随机 12 字节
   和严格递增的 `seq`。nonce 不对或 `seq` 没增大的帧，主机丢弃，这样中转没法把别的通道录下的帧重放过来。
   主机发出的帧也带自己递增的 `seq`。
 - `req` 是对主机接口的 HTTP 请求。只转发以 `/rc/` 开头的路径，请求头只透传 `authorization`。`body` 是原始 JSON 字符串。
+- `res` 回的是二进制（图）时带 `encoding: "base64"` 和 `contentType`，`body` 是 base64 后的字节。中转单帧上限 1MB，所以图要先缩小。
 - `ws-open` 在主机上打开 `/rc/events`；`ws-send` / `ws-msg` 原样传它的消息（第一条就是 `auth`）；`ws-close` 报告它的关闭码。
 
 ## 7. 实现一个主机

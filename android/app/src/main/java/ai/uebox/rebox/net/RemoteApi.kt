@@ -1,6 +1,11 @@
 package ai.uebox.rebox.net
 
 import ai.uebox.rebox.data.ChatDetailResponse
+import ai.uebox.rebox.data.ChatSettings
+import ai.uebox.rebox.data.HostInfo
+import ai.uebox.rebox.data.ModelRef
+import ai.uebox.rebox.data.ProjectRef
+import ai.uebox.rebox.data.RemoteOptions
 import ai.uebox.rebox.data.ChatsResponse
 import ai.uebox.rebox.data.ErrorBody
 import ai.uebox.rebox.data.NewChatResponse
@@ -44,10 +49,84 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
 
     suspend fun chat(id: String) = json.decodeFromString<ChatDetailResponse>(call("GET", "/rc/chats/${enc(id)}"))
 
-    suspend fun newChat(text: String): String? =
-        json.decodeFromString<NewChatResponse>(
-            call("POST", "/rc/chats", buildJsonObject { put("text", text) }.toString()),
-        ).chatId
+    suspend fun info() = json.decodeFromString<HostInfo>(call("GET", "/rc/info"))
+
+    suspend fun options() = json.decodeFromString<RemoteOptions>(call("GET", "/rc/options"))
+
+    suspend fun settings(chatId: String) =
+        json.decodeFromString<ChatSettings>(call("GET", "/rc/chats/${enc(chatId)}/settings"))
+
+    suspend fun setSettings(
+        chatId: String,
+        model: ModelRef? = null,
+        approvalMode: String? = null,
+        thinkingLevel: String? = null,
+    ) {
+        call("POST", "/rc/chats/${enc(chatId)}/settings", settingsJson(model, approvalMode, thinkingLevel).toString())
+    }
+
+    private fun settingsJson(model: ModelRef?, approvalMode: String?, thinkingLevel: String?) = buildJsonObject {
+        if (model != null) {
+            put(
+                "model",
+                buildJsonObject {
+                    put("providerId", model.providerId)
+                    put("modelId", model.modelId)
+                },
+            )
+        }
+        if (approvalMode != null) put("approvalMode", approvalMode)
+        if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
+    }
+
+    suspend fun newChat(
+        text: String,
+        model: ModelRef? = null,
+        approvalMode: String? = null,
+        project: ProjectRef? = null,
+    ): String? {
+        val body = buildJsonObject {
+            put("text", text)
+            if (model != null || approvalMode != null) put("settings", settingsJson(model, approvalMode, null))
+            if (project != null) {
+                put(
+                    "project",
+                    buildJsonObject {
+                        put("name", project.name)
+                        project.path?.let { put("path", it) }
+                    },
+                )
+            }
+        }
+        return json.decodeFromString<NewChatResponse>(call("POST", "/rc/chats", body.toString())).chatId
+    }
+
+    suspend fun rename(chatId: String, title: String) {
+        call("POST", "/rc/chats/${enc(chatId)}/rename", buildJsonObject { put("title", title) }.toString())
+    }
+
+    suspend fun pin(chatId: String, pinned: Boolean) {
+        call("POST", "/rc/chats/${enc(chatId)}/pin", buildJsonObject { put("pinned", pinned) }.toString())
+    }
+
+    suspend fun archive(chatId: String, archived: Boolean = true) {
+        call("POST", "/rc/chats/${enc(chatId)}/archive", buildJsonObject { put("archived", archived) }.toString())
+    }
+
+    suspend fun delete(chatId: String) {
+        call("POST", "/rc/chats/${enc(chatId)}/delete", "{}")
+    }
+
+    /** 工具产出的图。`full` 为 false 时是缩略图 */
+    suspend fun image(chatId: String, mediaId: String, full: Boolean): ByteArray? {
+        val result = transport.request(
+            "GET",
+            "/rc/chats/${enc(chatId)}/media/${enc(mediaId)}" + if (full) "?size=full" else "",
+            null,
+            token(),
+        )
+        return result.bytes?.takeIf { result.status in 200..299 }
+    }
 
     suspend fun send(chatId: String, text: String) {
         call("POST", "/rc/chats/${enc(chatId)}/send", buildJsonObject { put("text", text) }.toString())

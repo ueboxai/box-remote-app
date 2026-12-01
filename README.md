@@ -23,7 +23,10 @@ you're away from the desk.
 ## Features
 
 - **Chats** — browse every chat on your computer, see which ones are running, read replies as they stream in.
-- **Send** — reply, start a new chat, or stop a run.
+- **Send** — reply, start a new chat in a chosen project, or stop a run. Typing while it runs steers the current run.
+- **Switch models** — pick the model, thinking level and approval level for each chat.
+- **See results** — screenshots and generated images open full screen, with pinch to zoom.
+- **Organize** — search, pin, rename, archive (swipe left, with undo) and delete chats.
 - **Approve** — tool calls that need your OK show up as a card, and as a notification you can approve from directly.
 - **Answer** — when the agent asks you something, pick an option or let it decide.
 - **Anywhere** — connect directly on your LAN, or through an end-to-end encrypted relay when you're out.

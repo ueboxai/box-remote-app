@@ -1,6 +1,14 @@
 package ai.uebox.rebox.core
 
 import ai.uebox.rebox.data.ChatMessage
+import ai.uebox.rebox.data.ChatSettings
+import ai.uebox.rebox.data.ModelRef
+import ai.uebox.rebox.data.ProjectRef
+import ai.uebox.rebox.data.RemoteOptions
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import ai.uebox.rebox.data.ChatSummary
 import ai.uebox.rebox.data.Host
 import ai.uebox.rebox.data.HostSecrets
@@ -31,6 +39,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
@@ -46,6 +55,10 @@ data class ChatState(
     val liveTools: List<String> = emptyList(),
     val running: Boolean = false,
     val error: String? = null,
+    /** 这条对话此刻的模型、审批档位等；还没取到是 null */
+    val settings: ChatSettings? = null,
+    /** 这一轮跑着时手机插进去的话，跑完重新拉消息时并进正文 */
+    val liveSteers: List<String> = emptyList(),
 )
 
 /** 后台时要弹的提醒 */
@@ -71,6 +84,19 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
 
     private val _link = MutableStateFlow(LinkState.Idle)
     val link: StateFlow<LinkState> = _link.asStateFlow()
+
+    private val _options = MutableStateFlow<RemoteOptions?>(null)
+    /** 模型、审批档位、项目的可选项；电脑太老不支持时一直是 null */
+    val options: StateFlow<RemoteOptions?> = _options.asStateFlow()
+
+    private val _features = MutableStateFlow<Set<String>>(emptySet())
+    /** 电脑支持的可选能力（`settings`、`manage`、`media`…），见协议 3.1 */
+    val features: StateFlow<Set<String>> = _features.asStateFlow()
+
+    /** 图片缓存：键是 主机 + 对话 + 图编号 + 尺寸 */
+    private val images = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
 
     private val _chats = MutableStateFlow<List<ChatSummary>>(emptyList())
     val chats: StateFlow<List<ChatSummary>> = _chats.asStateFlow()
@@ -123,6 +149,8 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         transport?.close()
         routeJob?.cancel()
         _route.value = null
+        _options.value = null
+        _features.value = emptySet()
         chatStates.clear()
         _chats.value = emptyList()
         _host.value = host
@@ -145,7 +173,20 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
             return
         }
         refreshChats()
+        refreshCapabilities()
         if (wantEvents.value) connectEvents()
+    }
+
+    /** 问一下电脑支持哪些能力；支持设置就顺带把选项拉下来 */
+    fun refreshCapabilities() {
+        val api = api ?: return
+        scope.launch {
+            val info = runCatching { api.info() }.getOrNull() ?: return@launch
+            _features.value = info.features.toSet()
+            if ("settings" in info.features) {
+                runCatching { api.options() }.onSuccess { _options.value = it }
+            }
+        }
     }
 
     // ── 配对 ──────────────────────────────────────────────────────────────
@@ -225,6 +266,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                         running = typing,
                         liveText = if (typing) it.liveText else "",
                         liveTools = if (typing) it.liveTools else emptyList(),
+                        liveSteers = if (typing) it.liveSteers else emptyList(),
                         error = null,
                     )
                 }
@@ -241,6 +283,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     suspend fun send(chatId: String, text: String): String? = act {
         it.send(chatId, text)
         stateOf(chatId).update { state ->
+            if (state.running) return@update state.copy(liveSteers = state.liveSteers + text)
             state.copy(
                 messages = state.messages + ChatMessage(id = "local-${System.nanoTime()}", role = "user", text = text),
                 running = true,
@@ -250,8 +293,13 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         }
     }
 
-    suspend fun newChat(text: String): Result<String> = runCatching {
-        val chatId = api?.newChat(text) ?: error("offline")
+    suspend fun newChat(
+        text: String,
+        model: ModelRef? = null,
+        approvalMode: String? = null,
+        project: ProjectRef? = null,
+    ): Result<String> = runCatching {
+        val chatId = api?.newChat(text, model, approvalMode, project) ?: error("offline")
         stateOf(chatId).value = ChatState(
             loaded = true,
             messages = listOf(ChatMessage(id = "local", role = "user", text = text)),
@@ -273,6 +321,96 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     suspend fun answer(chatId: String, toolCallId: String, action: String, answers: List<String>?): String? = act {
         it.answer(chatId, toolCallId, action, answers)
         dropPending(chatId, toolCallId)
+    }
+
+    // ── 设置 ──────────────────────────────────────────────────────────────
+
+    fun loadSettings(chatId: String) {
+        val api = api ?: return
+        if ("settings" !in _features.value) return
+        scope.launch {
+            runCatching { api.settings(chatId) }.onSuccess { settings ->
+                stateOf(chatId).update { it.copy(settings = settings) }
+            }
+        }
+    }
+
+    /** 改模型、思考档位或审批档位。先在手机上改掉，桌面没改成再拉回来 */
+    suspend fun setSettings(
+        chatId: String,
+        model: ModelRef? = null,
+        approvalMode: String? = null,
+        thinkingLevel: String? = null,
+    ): String? {
+        val state = stateOf(chatId)
+        state.value.settings?.let { current ->
+            state.update {
+                it.copy(
+                    settings = current.copy(
+                        model = model ?: current.model,
+                        approvalMode = approvalMode ?: current.approvalMode,
+                        thinkingLevel = thinkingLevel ?: current.thinkingLevel,
+                    ),
+                )
+            }
+        }
+        val error = act { it.setSettings(chatId, model, approvalMode, thinkingLevel) }
+        loadSettings(chatId)
+        return error
+    }
+
+    fun reloadOptions() {
+        val api = api ?: return
+        if ("settings" !in _features.value) return
+        scope.launch { runCatching { api.options() }.onSuccess { _options.value = it } }
+    }
+
+    // ── 管理对话 ──────────────────────────────────────────────────────────
+
+    suspend fun rename(chatId: String, title: String): String? {
+        _chats.update { list -> list.map { if (it.id == chatId) it.copy(title = title) else it } }
+        return act { it.rename(chatId, title) }.also { refreshChats() }
+    }
+
+    suspend fun pin(chatId: String, pinned: Boolean): String? {
+        _chats.update { list -> sortChats(list.map { if (it.id == chatId) it.copy(pinned = pinned) else it }) }
+        return act { it.pin(chatId, pinned) }.also { refreshChats() }
+    }
+
+    suspend fun archive(chatId: String): String? {
+        val before = _chats.value
+        _chats.update { list -> list.filterNot { it.id == chatId } }
+        return act { it.archive(chatId) }.also { if (it != null) _chats.value = before }
+    }
+
+    /** 撤销归档：放回列表，再按桌面的排序刷一遍 */
+    suspend fun unarchive(chat: ChatSummary): String? {
+        _chats.update { list -> sortChats(list + chat) }
+        return act { it.archive(chat.id, archived = false) }.also { refreshChats() }
+    }
+
+    suspend fun delete(chatId: String): String? {
+        val before = _chats.value
+        _chats.update { list -> list.filterNot { it.id == chatId } }
+        return act { it.delete(chatId) }.also { if (it != null) _chats.value = before }
+    }
+
+    private fun sortChats(list: List<ChatSummary>) =
+        list.sortedWith(compareByDescending<ChatSummary> { it.pinned }.thenByDescending { it.updatedAt })
+
+    // ── 图片 ──────────────────────────────────────────────────────────────
+
+    /** 工具产出的图，解码好的。拿不到回 null */
+    suspend fun image(chatId: String, mediaId: String, full: Boolean): ImageBitmap? {
+        val key = "${_host.value?.id}|$chatId|$mediaId|$full"
+        images.get(key)?.let { return it }
+        // 读包体和解码都放到 IO 线程：调用方在界面线程上
+        val bitmap = withContext(Dispatchers.IO) {
+            val bytes = runCatching { api?.image(chatId, mediaId, full) }.getOrNull() ?: return@withContext null
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } ?: return null
+        images.put(key, bitmap)
+        return bitmap
     }
 
     private suspend fun act(block: suspend (RemoteApi) -> Unit): String? {
@@ -360,7 +498,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         val state = stateOf(chatId)
         when (event.type) {
             "started" -> {
-                state.update { it.copy(running = true, liveText = "", liveTools = emptyList()) }
+                state.update { it.copy(running = true, liveText = "", liveTools = emptyList(), liveSteers = emptyList()) }
                 markRunning(chatId, true)
             }
             "text" -> state.update { it.copy(running = true, liveText = it.liveText + event.text.orEmpty()) }

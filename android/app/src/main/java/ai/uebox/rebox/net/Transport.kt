@@ -1,6 +1,7 @@
 package ai.uebox.rebox.net
 
 import ai.uebox.rebox.data.RelayFrame
+import android.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +30,8 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 
-data class HttpResult(val status: Int, val body: String)
+/** 一次请求的结果。回的是图这类二进制时 [bytes] 有值、[body] 为空 */
+class HttpResult(val status: Int, val body: String, val bytes: ByteArray? = null)
 
 interface EventsListener {
     fun onOpen()
@@ -81,7 +83,12 @@ class LanTransport(private val baseUrl: String, private val client: OkHttpClient
         token?.let { builder.header("Authorization", "Bearer $it") }
         if (method == "POST") builder.post((body ?: "{}").toRequestBody(JSON_TYPE)) else builder.get()
         client.newCall(builder.build()).await().use { response ->
-            return HttpResult(response.code, response.body.string())
+            val type = response.header("Content-Type").orEmpty()
+            return if (type.startsWith("image/")) {
+                HttpResult(response.code, "", response.body.bytes())
+            } else {
+                HttpResult(response.code, response.body.string())
+            }
         }
     }
 
@@ -172,7 +179,13 @@ class RelayTransport(
                     nonce = frame.nonce.orEmpty()
                     gate.complete(Unit)
                 }
-                "res" -> waiting.remove(frame.id)?.complete(HttpResult(frame.status, frame.body.orEmpty()))
+                "res" -> waiting.remove(frame.id)?.complete(
+                    if (frame.encoding == "base64") {
+                        HttpResult(frame.status, "", Base64.decode(frame.body.orEmpty(), Base64.DEFAULT))
+                    } else {
+                        HttpResult(frame.status, frame.body.orEmpty())
+                    },
+                )
                 "ws-msg" -> frame.data?.let { events?.onMessage(it) }
                 "ws-close" -> events?.onClosed(frame.code)
             }

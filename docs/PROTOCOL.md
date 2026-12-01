@@ -70,7 +70,7 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer"]
 }
 ```
 
@@ -120,13 +120,14 @@ Every other endpoint needs `Authorization: Bearer <token>`.
       "updatedAt": 1764590000000,
       "preview": "Done. Second jump is 85% height.",
       "project": "Pixel Runner",
-      "running": false
+      "running": false,
+      "pinned": false
     }
   ]
 }
 ```
 
-Sorted newest first. `preview` and `project` are optional. `updatedAt` is Unix milliseconds.
+Pinned chats first, then newest first. `preview` and `project` are optional. `updatedAt` is Unix milliseconds.
 
 `GET /rc/chats/<id>`
 
@@ -143,7 +144,13 @@ Sorted newest first. `preview` and `project` are optional. `updatedAt` is Unix m
 - `text` is Markdown.
 - `tools` lists tool names in call order.
 - `outcome` (optional): `stopped` or `error`.
+- `media` (optional, feature `media`): images produced by tools in this message, as
+  `[{ "id": "1.0", "kind": "image" }]`. Only ids are given, never paths.
 - `404 { "error": "notFound" }` if the chat doesn't exist.
+
+`GET /rc/chats/<id>/media/<mediaId>?size=thumb|full` (feature `media`) returns the image as JPEG,
+scaled so the longest edge is at most 360 px (`thumb`, the default) or 1280 px (`full`). The host
+resolves the id against that chat's own messages, so a client can't ask for arbitrary files.
 
 ### 3.5 Acting (`operate` scope)
 
@@ -165,8 +172,53 @@ Sorted newest first. `preview` and `project` are optional. `updatedAt` is Unix m
   unknown codes as a generic failure.
 - `400 { "error": "empty" | "badRequest" }`, `413 { "error": "tooLong" }` (text over 20 000 chars).
 
+With feature `steer`, `send` while the chat is running adds the text to the current run instead of
+returning `busy`, the same as typing during a run on the desktop.
+
 Writes should go through the same path as the desktop UI, so what the phone sends shows up on
 the desktop as if typed there.
+
+### 3.6 Settings (feature `settings`)
+
+`GET /rc/options`
+
+```json
+{
+  "models": [{ "providerId": "box-plan", "providerName": "Box Plan", "modelId": "opus", "name": "Opus 5.5", "badge": "Pro" }],
+  "defaultModel": { "providerId": "box-plan", "modelId": "opus" },
+  "approvalModes": ["read-only", "ask", "auto-edit", "yolo"],
+  "defaultApprovalMode": "auto-edit",
+  "projects": [{ "name": "Pixel Runner", "path": "D:/games/pixel", "connected": true }]
+}
+```
+
+`GET /rc/chats/<id>/settings`
+
+```json
+{
+  "model": { "providerId": "box-plan", "modelId": "opus" },
+  "approvalMode": "auto-edit",
+  "thinkingLevel": "auto",
+  "thinkingLevels": ["auto", "low", "medium", "high"],
+  "project": { "name": "Pixel Runner", "path": "D:/games/pixel" }
+}
+```
+
+`POST /rc/chats/<id>/settings` (`operate`) with any of `model`, `approvalMode`, `thinkingLevel`.
+Changing the model while the chat is running returns `409 { "error": "busy" }`. Clients should
+confirm `yolo` with the user before sending it.
+
+`POST /rc/chats` also accepts `settings` (same shape) and `project` (`{ name, path? }`), applied
+before the first run starts.
+
+### 3.7 Managing chats (feature `manage`, `operate` scope)
+
+| Request                                          | Effect                         |
+| ------------------------------------------------ | ------------------------------ |
+| `POST /rc/chats/<id>/rename` `{ "title" }`        | Rename                         |
+| `POST /rc/chats/<id>/pin` `{ "pinned": bool }`    | Pin or unpin                   |
+| `POST /rc/chats/<id>/archive` `{ "archived": bool }` | Archive or restore          |
+| `POST /rc/chats/<id>/delete`                      | Delete; `409 busy` if running  |
 
 ## 4. Live events
 
@@ -265,7 +317,7 @@ The plaintext is a JSON object with a `kind`:
 | ---------------- | ---------- | ------------------------------------------------ |
 | host → client    | `hello`    | `nonce`                                          |
 | client → host    | `req`      | `id`, `method` (`GET`/`POST`), `path`, `headers`, `body`? |
-| host → client    | `res`      | `id`, `status`, `body`                           |
+| host → client    | `res`      | `id`, `status`, `body`, `encoding`?, `contentType`? |
 | client → host    | `ws-open`  |                                                  |
 | client → host    | `ws-send`  | `data`                                           |
 | host → client    | `ws-msg`   | `data`                                           |
@@ -277,6 +329,8 @@ The plaintext is a JSON object with a `kind`:
   another channel. Host frames carry their own increasing `seq`.
 - `req` is an HTTP request to the host API. Only paths starting with `/rc/` are forwarded, and
   only the `authorization` header is passed through. `body` is the raw JSON string.
+- In `res`, a binary response (an image) has `encoding: "base64"`, its `contentType`, and the
+  bytes base64-encoded in `body`. Relays cap a frame at 1 MB, which is why images are scaled down.
 - `ws-open` opens `/rc/events` on the host; `ws-send` / `ws-msg` carry its messages unchanged
   (starting with the `auth` message); `ws-close` reports its close code.
 
