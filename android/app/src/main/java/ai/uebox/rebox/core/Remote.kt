@@ -519,6 +519,27 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     }
 
     /**
+     * 把一张图的原图下到 [dir]，回本机文件。电脑太老没有原图接口时退回 1280 的大图。
+     * 经中转没订阅时抛 [RemoteError]（402）。
+     */
+    suspend fun downloadImage(chatId: String, mediaId: String, dir: java.io.File): java.io.File = withContext(Dispatchers.IO) {
+        val api = api ?: throw RemoteError(0, "offline")
+        val out = java.io.ByteArrayOutputStream()
+        var part = 0
+        while (true) {
+            val bytes = api.mediaOriginalPart(chatId, mediaId, part++) ?: break
+            out.write(bytes)
+            if (bytes.size < 512 * 1024) break
+        }
+        val data = if (out.size() > 0) out.toByteArray() else api.image(chatId, mediaId, full = true) ?: throw RemoteError(404, "notFound")
+        val folder = java.io.File(dir, "images").apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date())
+        val file = java.io.File(folder, "rebox-$stamp-${mediaId.replace('.', '-')}.${imageExtension(data.copyOf(minOf(16, data.size)))}")
+        file.writeBytes(data)
+        file
+    }
+
+    /**
      * 把工具产出的音频、视频、模型下到 [dir]，回本机文件。下过的（大小对得上）直接用。
      * [onProgress] 给 0..1。
      */

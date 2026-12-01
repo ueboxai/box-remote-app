@@ -142,4 +142,11 @@
     <string name="compacted">已压缩</string>
     <string name="compact_too_short">对话还短，不用压缩</string>
     <string name="compact_already">刚压缩过</string>
+    <string name="share">分享</string>
+    <string name="save_failed">保存失败</string>
+    <string name="saved_photo">已保存到相册</string>
+    <string name="saved_audio">已保存到「音乐」</string>
+    <string name="saved_video">已保存到「影片」</string>
+    <string name="saved_download">已保存到「下载」</string>
+    <string name="save_plan_required">经中转保存原图需要订阅 Box Plan</string>
 </resources>

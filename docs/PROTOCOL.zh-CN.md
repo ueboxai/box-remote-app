@@ -147,6 +147,8 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 1280 像素（`full`）。主机按这条对话自己的消息认回编号，客户端没法要任意文件。
 `full` 要有能力 `mediaFull`；没有时主机回 `402 { "error": "planRequired" }`，客户端改显示缩略图。
 
+`GET /rc/chats/<id>/media/<编号>/original?part=<n>`（能力 `mediaOriginal`）回电脑上存着的原图（不重新压缩），和产出一样按 512 KB 分片，用来存到手机、分享。经中转没订阅时回 `402 planRequired`。
+
 `GET /rc/chats/<id>/outputs/<编号>?part=<n>`（能力 `outputs`）以 `application/octet-stream` 回这个产出的第 `n × 512 KB` 到 `(n + 1) × 512 KB` 字节，每片都塞得进中转的一帧。`part` 默认 `0`，超出末尾回 `404`。客户端按顺序取，取满 `size` 字节为止。回复里常用电脑上的路径链接这些文件，客户端可以按文件名把链接认回产出。
 
 ### 3.5 操作（需要 `operate` 权限）

@@ -163,6 +163,17 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         return result.bytes
     }
 
+    /** 原图的第 [part] 片（每片 512KB）；没有了回 null。经中转没订阅时抛 402 */
+    suspend fun mediaOriginalPart(chatId: String, mediaId: String, part: Int): ByteArray? {
+        val result = transport.request("GET", "/rc/chats/${enc(chatId)}/media/${enc(mediaId)}/original?part=$part", null, token())
+        if (result.status == 404) return null
+        if (result.status !in 200..299) {
+            val code = runCatching { json.decodeFromString<ErrorBody>(result.body).error }.getOrNull()
+            throw RemoteError(result.status, code ?: result.status.toString())
+        }
+        return result.bytes
+    }
+
     /** 回 true 表示电脑把它插进了正在跑的那一轮 */
     suspend fun send(chatId: String, text: String, files: List<String> = emptyList()): Boolean {
         val payload = buildJsonObject {

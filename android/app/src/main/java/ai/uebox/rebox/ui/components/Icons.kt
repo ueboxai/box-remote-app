@@ -134,6 +134,17 @@ object RbIcons {
         moveTo(4f, 17f); arcTo(8.5f, 8.5f, 0f, true, true, 20f, 17f)
         moveTo(12f, 14f); lineTo(16f, 9f)
     }
+    val Download = icon("download") {
+        moveTo(12f, 4f); lineTo(12f, 15f)
+        moveTo(7f, 10.5f); lineTo(12f, 15.5f); lineTo(17f, 10.5f)
+        moveTo(5f, 19.5f); lineTo(19f, 19.5f)
+    }
+    val Share = icon("share") {
+        moveTo(12f, 15f); lineTo(12f, 4f)
+        moveTo(8f, 8f); lineTo(12f, 4f); lineTo(16f, 8f)
+        moveTo(8f, 11.5f); lineTo(6.5f, 11.5f); quadTo(5f, 11.5f, 5f, 13f); lineTo(5f, 18.5f); quadTo(5f, 20f, 6.5f, 20f)
+        lineTo(17.5f, 20f); quadTo(19f, 20f, 19f, 18.5f); lineTo(19f, 13f); quadTo(19f, 11.5f, 17.5f, 11.5f); lineTo(16f, 11.5f)
+    }
     val Plus = icon("plus") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
     val Check = icon("check") { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) }
     val Close = icon("close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }

@@ -1,5 +1,7 @@
 package ai.uebox.rebox.ui.chat
 
+import ai.uebox.rebox.data.OutputRef
+import ai.uebox.rebox.core.SaveTarget
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableIntStateOf
 import android.net.Uri
@@ -222,8 +224,23 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     var editing by remember { mutableStateOf<ChatMessage?>(null) }
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val outputs = rememberOutputs(remote, chatId) { res -> toast = context.getString(res) }
+    val storageGate = rememberStorageGate()
     val actions = MessageActions(
         outputs = outputs,
+        saveOutput = { output ->
+            storageGate {
+                outputs?.save(output) { target ->
+                    toast = context.getString(
+                        when (target) {
+                            SaveTarget.Photo -> R.string.saved_photo
+                            SaveTarget.Audio -> R.string.saved_audio
+                            SaveTarget.Video -> R.string.saved_video
+                            SaveTarget.Download -> R.string.saved_download
+                        },
+                    )
+                }
+            }
+        },
         openWeb = { url -> runCatching { uriHandler.openUri(url) } },
         copy = { text ->
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
@@ -674,7 +691,7 @@ private fun MessageItem(
             }
             val outputs = actions.outputs
             if (outputs != null && message.outputs.isNotEmpty()) {
-                OutputList(message.outputs, outputs, Modifier.padding(top = 12.dp))
+                OutputList(message.outputs, outputs, actions.saveOutput, Modifier.padding(top = 12.dp))
             }
             when (message.outcome) {
                 "stopped" -> Pill(stringResource(R.string.outcome_stopped))
@@ -699,6 +716,7 @@ class MessageActions(
     val edit: ((ChatMessage) -> Unit)? = null,
     val outputs: OutputsController? = null,
     val openWeb: (String) -> Unit = {},
+    val saveOutput: (OutputRef) -> Unit = {},
 )
 
 /** 回复里的链接：网址交给浏览器，电脑上的路径按文件名认回这条回复的产出 */

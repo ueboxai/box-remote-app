@@ -164,6 +164,10 @@ resolves the id against that chat's own messages, so a client can't ask for arbi
 `full` needs the feature `mediaFull`; without it the host answers `402 { "error": "planRequired" }`
 and the client shows the thumbnail.
 
+`GET /rc/chats/<id>/media/<mediaId>/original?part=<n>` (feature `mediaOriginal`) returns the image
+as stored on the host (not re-encoded), in 512 KB parts like outputs, for saving and sharing. Over the
+relay without a subscription it returns `402 planRequired`.
+
 `GET /rc/chats/<id>/outputs/<outputId>?part=<n>` (feature `outputs`) returns bytes
 `n × 512 KB` to `(n + 1) × 512 KB` of that output as `application/octet-stream`, so each part fits in
 one relay frame. Part `0` is the default. A part past the end is `404`. Clients fetch parts in order

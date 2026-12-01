@@ -3,6 +3,7 @@ package ai.uebox.rebox.ui.chat
 import ai.uebox.rebox.R
 import ai.uebox.rebox.core.Remote
 import ai.uebox.rebox.data.OutputRef
+import ai.uebox.rebox.ui.components.IconAction
 import ai.uebox.rebox.ui.components.RbIcons
 import ai.uebox.rebox.ui.components.pressable
 import ai.uebox.rebox.ui.theme.Rb
@@ -48,7 +49,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import ai.uebox.rebox.core.MediaSaver
+import ai.uebox.rebox.core.SaveTarget
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -131,6 +136,20 @@ class OutputsController(
         }
     }
 
+    /** 下好（下过就直接用）再存到手机的音乐 / 影片 / 下载 */
+    fun save(output: OutputRef, onSaved: (SaveTarget) -> Unit) {
+        if (output.id in downloading) return
+        scope.launch {
+            downloading[output.id] = 0f
+            val target = runCatching {
+                val file = remote.download(chatId, output, File(context.cacheDir, "outputs")) { downloading[output.id] = it }
+                withContext(Dispatchers.IO) { MediaSaver.save(context, file, output.name) }
+            }.getOrNull()
+            downloading.remove(output.id)
+            if (target == null) onError(R.string.save_failed) else onSaved(target)
+        }
+    }
+
     /** 回复里的「试听」这类链接指的是电脑上的路径：按文件名认回产出 */
     fun openLink(url: String, outputs: List<OutputRef>, openWeb: (String) -> Unit) {
         if (url.startsWith("http://") || url.startsWith("https://")) {
@@ -178,14 +197,14 @@ fun rememberOutputs(remote: Remote, chatId: String?, onError: (Int) -> Unit): Ou
 
 /** 回复下面那一列：音频能直接放，视频和模型下好后交给手机上的应用打开 */
 @Composable
-fun OutputList(outputs: List<OutputRef>, controller: OutputsController, modifier: Modifier = Modifier) {
+fun OutputList(outputs: List<OutputRef>, controller: OutputsController, onSave: (OutputRef) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        outputs.forEach { OutputCard(it, controller) }
+        outputs.forEach { OutputCard(it, controller, onSave) }
     }
 }
 
 @Composable
-private fun OutputCard(output: OutputRef, controller: OutputsController) {
+private fun OutputCard(output: OutputRef, controller: OutputsController, onSave: (OutputRef) -> Unit) {
     val colors = Rb.colors
     val context = LocalContext.current
     val progress = controller.downloading[output.id]
@@ -197,7 +216,7 @@ private fun OutputCard(output: OutputRef, controller: OutputsController) {
             .clip(RoundedCornerShape(16.dp))
             .background(colors.raised)
             .pressable { controller.open(output) }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -260,5 +279,6 @@ private fun OutputCard(output: OutputRef, controller: OutputsController) {
                 )
             }
         }
+        IconAction(RbIcons.Download, stringResource(R.string.save), { onSave(output) }, tint = colors.textSecondary)
     }
 }
