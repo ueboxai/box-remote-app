@@ -69,6 +69,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 - `product.id`：桌面应用稳定的小写标识；`product.name`：显示名。
 - `host`：电脑名，显示给用户看。
 - `features`：主机支持的可选能力（见 3.5），客户端按它隐藏不支持的操作。
+- 经中转时主机还可能给 `tier`（`free` 或 `plan`），免费档再给 `upgradeUrl`，并从 `features` 里去掉费流量的能力（见 6.4）。
 
 ### 3.2 配对
 
@@ -142,6 +143,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 
 `GET /rc/chats/<id>/media/<编号>?size=thumb|full`（能力 `media`）回 JPEG，最长边不超过 360 像素（`thumb`，默认）或
 1280 像素（`full`）。主机按这条对话自己的消息认回编号，客户端没法要任意文件。
+`full` 要有能力 `mediaFull`；没有时主机回 `402 { "error": "planRequired" }`，客户端改显示缩略图。
 
 ### 3.5 操作（需要 `operate` 权限）
 
@@ -261,7 +263,7 @@ WebSocket 连 `GET /rc/events`。
 { "t": "hello", "key": "<中转凭据>", "hostId": "<hostId>" }
 ```
 
-中转校验 `key`（官方中转认 UEBox 的 Box Plan Key，自建中转用共享密钥），通过回 `{ "t": "ready" }`。关闭码：
+中转校验 `key`（官方中转认 UEBox 的 Box Plan Key，自建中转用共享密钥），通过回 `{ "t": "ready", "tier", "used", "limit" }`（见 6.4）。关闭码：
 
 | 关闭码 | 含义                                   |
 | ------ | -------------------------------------- |
@@ -281,7 +283,7 @@ WebSocket 连 `GET /rc/events`。
 ### 6.2 客户端 ↔ 中转
 
 - `GET /relay/h/<hostId>/` 返回主机的网页（中转经主机连接去要）。
-- WebSocket `/relay/c/<hostId>` 是一条通往主机的通道。主机不在线中转用 `4404` 关闭，主机的客户端太多用 `4029` 关闭。
+- WebSocket `/relay/c/<hostId>` 是一条通往主机的通道。主机不在线中转用 `4404` 关闭，主机的客户端太多用 `4029` 关闭，账号本月流量用完用 `4402` 关闭。
 
 客户端通道上每条 WebSocket 消息都是一个加密帧。
 
@@ -312,6 +314,18 @@ AES-256-GCM。密钥是配对链接里 32 字节的 `k`，每帧随机 12 字节
 - `req` 是对主机接口的 HTTP 请求。只转发以 `/rc/` 开头的路径，请求头只透传 `authorization`。`body` 是原始 JSON 字符串。
 - `res` 回的是二进制（图）时带 `encoding: "base64"` 和 `contentType`，`body` 是 base64 后的字节。中转单帧上限 1MB，所以图要先缩小。
 - `ws-open` 在主机上打开 `/rc/events`；`ws-send` / `ws-msg` 原样传它的消息（第一条就是 `auth`）；`ws-close` 报告它的关闭码。
+
+### 6.4 档位
+
+中转可以给账号分档。官方中转给每个注册账号 `free`，订阅了的给 `plan`；每档限制主机数、每台主机的客户端数和每月流量。
+
+- `ready` 带 `tier`、`used`、`limit`（本月字节数）。中转会不时发 `{ "t": "usage", "used", "limit" }`，
+  到上限时发 `{ "t": "quota", "used", "limit" }` 并用 `4402` 关掉这个账号的客户端。`ready` 不带 `tier` 按 `plan` 算。
+- 主机把请求转给自己的接口时加上 `x-rebox-route: relay` 和 `x-rebox-tier: <档位>`。客户端加不了这两个头：
+  客户端的请求头除了 `authorization` 都会被主机丢掉。
+- 免费档时主机可以不给费流量的能力：从 `/rc/info` 的 `features` 里去掉，加上 `tier` 和 `upgradeUrl`，
+  对应接口回 `402 { "error": "planRequired" }`。官方主机不给 `mediaFull` 和 `upload`。局域网都给。
+- 客户端把不给的能力显示成锁定，点了在浏览器打开 `upgradeUrl`，不要直接藏起来。
 
 ## 7. 实现一个主机
 

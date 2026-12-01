@@ -77,6 +77,8 @@ users without the app can still get in. Rebox parses the link instead.
 - `product.id` — stable lowercase id of the desktop app. `product.name` — display name.
 - `host` — the computer's name, shown to the user.
 - `features` — optional capabilities this host supports (see 3.5). Clients hide what's missing.
+- Over a relay, the host may also return `tier` (`free` or `plan`) and, on `free`, an `upgradeUrl`.
+  It may then leave costly features out of `features` (see 6.4).
 
 ### 3.2 Pairing
 
@@ -154,6 +156,8 @@ Pinned chats first, then newest first. `preview` and `project` are optional. `up
 `GET /rc/chats/<id>/media/<mediaId>?size=thumb|full` (feature `media`) returns the image as JPEG,
 scaled so the longest edge is at most 360 px (`thumb`, the default) or 1280 px (`full`). The host
 resolves the id against that chat's own messages, so a client can't ask for arbitrary files.
+`full` needs the feature `mediaFull`; without it the host answers `402 { "error": "planRequired" }`
+and the client shows the thumbnail.
 
 ### 3.5 Acting (`operate` scope)
 
@@ -310,7 +314,7 @@ The host opens `wss://<relay-origin>/relay/host` and sends:
 ```
 
 The relay checks `key` (the official relay accepts a UEBox Box Plan key; a self-hosted relay uses
-a shared secret) and replies `{ "t": "ready" }`. Close codes:
+a shared secret) and replies `{ "t": "ready", "tier", "used", "limit" }` (see 6.4). Close codes:
 
 | Code | Meaning                                                     |
 | ---- | ----------------------------------------------------------- |
@@ -332,7 +336,8 @@ Then:
 
 - `GET /relay/h/<hostId>/` returns the host's web page (requested from the host over its socket).
 - WebSocket `/relay/c/<hostId>` is a channel to the host. The relay closes it with `4404` if the
-  host is offline and `4029` if the host already has too many clients.
+  host is offline, `4029` if the host already has too many clients and `4402` when the account's
+  traffic for the month is used up.
 
 Every WebSocket message on a client channel is one encrypted frame.
 
@@ -368,6 +373,22 @@ The plaintext is a JSON object with a `kind`:
   bytes base64-encoded in `body`. Relays cap a frame at 1 MB, which is why images are scaled down.
 - `ws-open` opens `/rc/events` on the host; `ws-send` / `ws-msg` carry its messages unchanged
   (starting with the `auth` message); `ws-close` reports its close code.
+
+### 6.4 Tiers
+
+A relay may put accounts on tiers. The official relay gives every registered account `free` and
+subscribers `plan`; each tier has a cap on hosts, clients per host and traffic per month.
+
+- `ready` carries `tier`, `used` and `limit` (bytes this month). The relay sends
+  `{ "t": "usage", "used", "limit" }` now and then, and `{ "t": "quota", "used", "limit" }` when
+  the limit is reached, after which it closes the account's clients with `4402`. A `ready` without
+  `tier` means `plan`.
+- The host adds `x-rebox-route: relay` and `x-rebox-tier: <tier>` to every request it forwards to
+  its own API. The client can't set these: the host drops all client headers except `authorization`.
+- On `free`, the host may withhold costly features: it leaves them out of `/rc/info` `features`,
+  adds `tier` and `upgradeUrl`, and answers their endpoints with `402 { "error": "planRequired" }`.
+  The official hosts withhold `mediaFull` and `upload`. Over the LAN nothing is withheld.
+- Clients should show a withheld feature as locked and open `upgradeUrl` in the browser, not hide it.
 
 ## 7. Implementing a host
 
