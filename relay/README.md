@@ -19,12 +19,17 @@ RELAY_SHARED_SECRET=<a long random string> PORT=8790 npm start
 | `PORT`                | `8790`      | Port to listen on                                             |
 | `HOST`                | `127.0.0.1` | Address to listen on. Put it behind a reverse proxy for HTTPS |
 | `RELAY_AUTH_URL`      |             | GET this URL with the host's key as a Bearer token; 200 allows it |
+| `RELAY_AUTH_FIELD`    |             | Optional: a dot path in that JSON response, e.g. `plan.status`    |
+| `RELAY_AUTH_ALLOW`    |             | Values of that field that are allowed, comma-separated            |
 | `RELAY_SHARED_SECRET` |             | For self-hosting: the host's key must equal this              |
 | `RELAY_MAX_HOSTS`     | `3`         | Hosts online per key                                          |
 | `RELAY_MAX_CLIENTS`   | `10`        | Clients per host                                              |
 
 Set exactly one of `RELAY_AUTH_URL` or `RELAY_SHARED_SECRET`. The official UEBox relay uses
-`RELAY_AUTH_URL` to accept any Box Plan key.
+`RELAY_AUTH_URL=…/v1/plan`, `RELAY_AUTH_FIELD=plan.status` and `RELAY_AUTH_ALLOW=active,trialing,past_due`,
+so any Box Plan with an active subscription can use it.
+
+With Docker: `docker build -t rebox-relay .`, or see [docker-compose.example.yml](docker-compose.example.yml).
 
 ## Reverse proxy
 

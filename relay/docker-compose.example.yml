@@ -1,0 +1,16 @@
+# Example: run the relay next to a reverse proxy on the same host.
+#   docker compose -f docker-compose.example.yml up -d --build
+services:
+  relay:
+    build: .
+    image: rebox-relay
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8790:8790'
+    environment:
+      # Either a shared secret (self-hosting) ...
+      RELAY_SHARED_SECRET: ${RELAY_SHARED_SECRET:-}
+      # ... or check each host's key against an HTTP endpoint:
+      RELAY_AUTH_URL: ${RELAY_AUTH_URL:-}
+      RELAY_AUTH_FIELD: ${RELAY_AUTH_FIELD:-}
+      RELAY_AUTH_ALLOW: ${RELAY_AUTH_ALLOW:-}
