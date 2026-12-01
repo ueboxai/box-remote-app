@@ -112,4 +112,12 @@
     <string name="image">Image</string>
     <string name="close">Close</string>
     <string name="chat_settings">Chat settings</string>
+    <string name="voice_input">Voice input</string>
+    <string name="msg_copy">Copy</string>
+    <string name="msg_copied">Copied</string>
+    <string name="msg_regenerate">Regenerate</string>
+    <string name="msg_edit">Edit and resend</string>
+    <string name="regenerate_title">Regenerate this reply?</string>
+    <string name="regenerate_text">Later messages in this chat will be removed.</string>
+    <string name="edit_title">Edit message</string>
 </resources>

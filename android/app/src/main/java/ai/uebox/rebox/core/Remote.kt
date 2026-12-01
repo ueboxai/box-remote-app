@@ -332,6 +332,39 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         dropPending(chatId, toolCallId)
     }
 
+    // ── 回退 ──────────────────────────────────────────────────────────────
+
+    /** 重新生成这条回复：手机上先把它和之后的都收掉，等新的一轮流过来 */
+    suspend fun regenerate(chatId: String, messageId: String): String? = act { api ->
+        api.regenerate(chatId, messageId)
+        stateOf(chatId).update { state ->
+            val index = state.messages.indexOfFirst { it.id == messageId }
+            state.copy(
+                messages = if (index >= 0) state.messages.take(index) else state.messages,
+                running = true,
+                liveText = "",
+                liveTools = emptyList(),
+                liveParts = emptyList(),
+            )
+        }
+    }
+
+    /** 改了这句再发：这句和之后的都换掉 */
+    suspend fun edit(chatId: String, messageId: String, text: String): String? = act { api ->
+        api.edit(chatId, messageId, text)
+        stateOf(chatId).update { state ->
+            val index = state.messages.indexOfFirst { it.id == messageId }
+            val kept = if (index >= 0) state.messages.take(index) else state.messages
+            state.copy(
+                messages = kept + ChatMessage(id = "local-${System.nanoTime()}", role = "user", text = text),
+                running = true,
+                liveText = "",
+                liveTools = emptyList(),
+                liveParts = emptyList(),
+            )
+        }
+    }
+
     // ── 设置 ──────────────────────────────────────────────────────────────
 
     fun loadSettings(chatId: String) {

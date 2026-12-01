@@ -70,7 +70,7 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind"]
 }
 ```
 
@@ -219,6 +219,16 @@ before the first run starts.
 | `POST /rc/chats/<id>/pin` `{ "pinned": bool }`    | Pin or unpin                   |
 | `POST /rc/chats/<id>/archive` `{ "archived": bool }` | Archive or restore          |
 | `POST /rc/chats/<id>/delete`                      | Delete; `409 busy` if running  |
+
+### 3.8 Rewinding (feature `rewind`, `operate` scope)
+
+| Request                                                     | Effect                                              |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| `POST /rc/chats/<id>/regenerate` `{ "messageId" }`           | Drop this assistant message and everything after it, then rerun the user message before it |
+| `POST /rc/chats/<id>/edit` `{ "messageId", "text" }`         | Drop this user message and everything after it, then send `text` in its place (images on the original message are kept) |
+
+Both return `409 busy` while the chat is running and `409 notFound` when `messageId` isn't a
+message of the right role. The new run streams through the usual live events.
 
 ## 4. Live events
 

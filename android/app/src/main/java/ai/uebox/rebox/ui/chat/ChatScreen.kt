@@ -20,6 +20,15 @@ import ai.uebox.rebox.ui.components.Markdown
 import ai.uebox.rebox.ui.components.Pill
 import ai.uebox.rebox.ui.components.pressable
 import ai.uebox.rebox.ui.theme.Rb
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -63,9 +72,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -119,6 +130,19 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     var sending by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    val context = LocalContext.current
+    val copiedText = stringResource(R.string.msg_copied)
+    // 手机自带的语音识别。没有的手机（一些国内机型）就不显示麦克风
+    val voiceIntent = remember {
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+    }
+    val canVoice = remember { voiceIntent.resolveActivity(context.packageManager) != null }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!heard.isNullOrBlank()) draft = if (draft.isBlank()) heard else "$draft $heard"
+    }
 
     val errBusy = stringResource(R.string.err_busy)
     val errOffline = stringResource(R.string.err_offline)
@@ -130,6 +154,36 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         "offline", "noWindow", "timeout" -> errOffline
         else -> errGeneric
     }
+
+    val features by remote.features.collectAsStateWithLifecycle()
+    // 能回退：电脑支持、可操作、这条对话没在跑
+    val canRewind = canOperate && chatId != null && "rewind" in features && !state.running
+    var confirmRegenerate by remember { mutableStateOf<ChatMessage?>(null) }
+    var editing by remember { mutableStateOf<ChatMessage?>(null) }
+    val actions = MessageActions(
+        copy = { text ->
+            (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("message", text))
+            toast = copiedText
+        },
+        regenerate = if (canRewind) {
+            { message ->
+                // 不是最后一条回复：之后的都会被删，先问一句
+                if (state.messages.lastOrNull()?.id == message.id) {
+                    scope.launch { describe(remote.regenerate(chatId!!, message.id))?.let { toast = it } }
+                } else {
+                    confirmRegenerate = message
+                }
+            }
+        } else {
+            null
+        },
+        edit = if (canRewind) {
+            { message -> editing = message }
+        } else {
+            null
+        },
+    )
 
     LaunchedEffect(chatId) {
         chatId?.let(remote::loadChat)
@@ -289,7 +343,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                     }
                 }
                 items(state.messages.reversed(), key = { it.id }) { message ->
-                    MessageItem(message, chatId, Modifier.animateItem())
+                    MessageItem(message, chatId, Modifier.animateItem(), actions)
                 }
                 if (chatId == null && state.messages.isEmpty()) {
                     item(key = "blank") {
@@ -350,6 +404,11 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
 
         if (canOperate) {
             Composer(
+                onVoice = if (canVoice) {
+                    { voice.launch(voiceIntent) }
+                } else {
+                    null
+                },
                 value = draft,
                 onValueChange = { draft = it },
                 running = state.running && chatId != null,
@@ -375,12 +434,47 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
             )
         }
     }
+
+    confirmRegenerate?.let { message ->
+        AlertDialog(
+            onDismissRequest = { confirmRegenerate = null },
+            containerColor = colors.surface,
+            title = { Text(stringResource(R.string.regenerate_title), color = colors.text) },
+            text = { Text(stringResource(R.string.regenerate_text), color = colors.textSecondary) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRegenerate = null
+                    scope.launch { describe(remote.regenerate(chatId!!, message.id))?.let { toast = it } }
+                }) { Text(stringResource(R.string.msg_regenerate), color = colors.text) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRegenerate = null }) { Text(stringResource(R.string.cancel), color = colors.textSecondary) }
+            },
+        )
+    }
+
+    editing?.let { message ->
+        EditDialog(
+            initial = message.text,
+            onDismiss = { editing = null },
+        ) { text ->
+            editing = null
+            scope.launch { describe(remote.edit(chatId!!, message.id, text))?.let { toast = it } }
+        }
+    }
 }
 
 @Composable
-private fun MessageItem(message: ChatMessage, chatId: String?, modifier: Modifier = Modifier) {
+private fun MessageItem(
+    message: ChatMessage,
+    chatId: String?,
+    modifier: Modifier = Modifier,
+    actions: MessageActions = MessageActions(),
+) {
     val colors = Rb.colors
     if (message.isUser) {
+        var menu by remember { mutableStateOf(false) }
+        val haptic = LocalHapticFeedback.current
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Text(
                 message.text,
@@ -390,7 +484,26 @@ private fun MessageItem(message: ChatMessage, chatId: String?, modifier: Modifie
                     .widthIn(max = 320.dp)
                     .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
                     .background(colors.raised)
+                    .combinedClickable(onClick = {}, onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    })
                     .padding(horizontal = 16.dp, vertical = 11.dp),
+            )
+        }
+        if (menu) {
+            UserMessageMenu(
+                onDismiss = { menu = false },
+                onCopy = {
+                    menu = false
+                    actions.copy(message.text)
+                },
+                onEdit = actions.edit?.let { edit ->
+                    {
+                        menu = false
+                        edit(message)
+                    }
+                },
             )
         }
     } else {
@@ -408,7 +521,111 @@ private fun MessageItem(message: ChatMessage, chatId: String?, modifier: Modifie
                 "stopped" -> Pill(stringResource(R.string.outcome_stopped))
                 "error" -> Pill(stringResource(R.string.outcome_error), tint = colors.danger, background = colors.dangerTint)
             }
+            if (message.text.isNotBlank()) {
+                Row(Modifier.padding(top = 4.dp)) {
+                    SmallAction(RbIcons.Copy, stringResource(R.string.msg_copy)) { actions.copy(message.text) }
+                    actions.regenerate?.let { regenerate ->
+                        SmallAction(RbIcons.Retry, stringResource(R.string.msg_regenerate)) { regenerate(message) }
+                    }
+                }
+            }
         }
+    }
+}
+
+/** 一条消息上能做的事。为 null 的不显示（电脑不支持、或者正在跑） */
+class MessageActions(
+    val copy: (String) -> Unit = {},
+    val regenerate: ((ChatMessage) -> Unit)? = null,
+    val edit: ((ChatMessage) -> Unit)? = null,
+)
+
+@Composable
+private fun SmallAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .pressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, Modifier.size(17.dp), tint = Rb.colors.textMuted)
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun UserMessageMenu(onDismiss: () -> Unit, onCopy: () -> Unit, onEdit: (() -> Unit)?) {
+    val colors = Rb.colors
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.borderStrong),
+            )
+        },
+    ) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+            MenuRow(RbIcons.Copy, stringResource(R.string.msg_copy), onCopy)
+            if (onEdit != null) MenuRow(RbIcons.Pencil, stringResource(R.string.msg_edit), onEdit)
+        }
+    }
+}
+
+@Composable
+private fun EditDialog(initial: String, onDismiss: () -> Unit, onSend: (String) -> Unit) {
+    val colors = Rb.colors
+    var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        title = { Text(stringResource(R.string.edit_title), color = colors.text) },
+        text = {
+            BasicTextField(
+                value = text,
+                onValueChange = { text = it },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+                cursorBrush = SolidColor(colors.text),
+                maxLines = 8,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.raised)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onSend(text.text.trim()) }, enabled = text.text.isNotBlank()) {
+                Text(stringResource(R.string.send), color = colors.text)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel), color = colors.textSecondary) }
+        },
+    )
+}
+
+@Composable
+private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(20.dp), tint = Rb.colors.text)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = Rb.colors.text)
     }
 }
 
@@ -649,6 +866,7 @@ private fun Composer(
     onStop: () -> Unit,
     autoFocus: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
+    onVoice: (() -> Unit)? = null,
 ) {
     val colors = Rb.colors
     val focus = remember { FocusRequester() }
@@ -688,6 +906,17 @@ private fun Composer(
                 }
             },
         )
+        if (onVoice != null && value.isBlank()) {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .pressable(onClick = onVoice),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(RbIcons.Mic, stringResource(R.string.voice_input), Modifier.size(21.dp), tint = colors.textSecondary)
+            }
+        }
         val showStop = running && value.isBlank()
         AnimatedContent(
             targetState = showStop,

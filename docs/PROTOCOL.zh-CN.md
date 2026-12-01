@@ -62,7 +62,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind"]
 }
 ```
 
@@ -185,6 +185,15 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 | `POST /rc/chats/<id>/pin` `{ "pinned": bool }`     | 置顶或取消                 |
 | `POST /rc/chats/<id>/archive` `{ "archived": bool }` | 归档或恢复               |
 | `POST /rc/chats/<id>/delete`                       | 删除；正在跑时 `409 busy`  |
+
+### 3.8 回退（能力 `rewind`，需要 `operate`）
+
+| 请求                                                     | 作用                                              |
+| -------------------------------------------------------- | ------------------------------------------------- |
+| `POST /rc/chats/<id>/regenerate` `{ "messageId" }`        | 删掉这条回复及之后的消息，把它前面那句用户消息重新跑一遍 |
+| `POST /rc/chats/<id>/edit` `{ "messageId", "text" }`      | 删掉这条用户消息及之后的消息，换成 `text` 重新发（原消息带的图保留） |
+
+对话正在跑时两者都回 `409 busy`；`messageId` 不存在或角色不对时回 `409 notFound`。新的一轮照常通过实时事件推过来。
 
 ## 4. 实时事件
 

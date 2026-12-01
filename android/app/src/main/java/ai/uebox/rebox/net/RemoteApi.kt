@@ -135,6 +135,18 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         return runCatching { json.decodeFromString<SendResult>(body).data?.steered == true }.getOrDefault(false)
     }
 
+    suspend fun regenerate(chatId: String, messageId: String) {
+        call("POST", "/rc/chats/${enc(chatId)}/regenerate", buildJsonObject { put("messageId", messageId) }.toString())
+    }
+
+    suspend fun edit(chatId: String, messageId: String, text: String) {
+        val body = buildJsonObject {
+            put("messageId", messageId)
+            put("text", text)
+        }.toString()
+        call("POST", "/rc/chats/${enc(chatId)}/edit", body)
+    }
+
     suspend fun stop(chatId: String) {
         call("POST", "/rc/chats/${enc(chatId)}/stop", "{}")
     }

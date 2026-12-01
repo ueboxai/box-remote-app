@@ -85,6 +85,15 @@ object RbIcons {
     val Folder = icon("folder") {
         moveTo(4f, 6f); lineTo(9f, 6f); lineTo(11f, 8f); lineTo(20f, 8f); lineTo(20f, 18f); lineTo(4f, 18f); close()
     }
+    val Mic = icon("mic") {
+        moveTo(12f, 3f); quadTo(15f, 3f, 15f, 6f); lineTo(15f, 11f); quadTo(15f, 14f, 12f, 14f)
+        quadTo(9f, 14f, 9f, 11f); lineTo(9f, 6f); quadTo(9f, 3f, 12f, 3f); close()
+        moveTo(6f, 11f); quadTo(6f, 17f, 12f, 17f); quadTo(18f, 17f, 18f, 11f); moveTo(12f, 17f); lineTo(12f, 21f)
+    }
+    val Retry = icon("retry") {
+        moveTo(19f, 12f); quadTo(19f, 19f, 12f, 19f); quadTo(5f, 19f, 5f, 12f); quadTo(5f, 5f, 12f, 5f); lineTo(16f, 5f)
+        moveTo(13f, 2f); lineTo(16f, 5f); lineTo(13f, 8f)
+    }
     val Plus = icon("plus") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
     val Check = icon("check") { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) }
     val Close = icon("close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }

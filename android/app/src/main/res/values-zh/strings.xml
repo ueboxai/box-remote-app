@@ -112,4 +112,12 @@
     <string name="image">图片</string>
     <string name="close">关闭</string>
     <string name="chat_settings">对话设置</string>
+    <string name="voice_input">语音输入</string>
+    <string name="msg_copy">复制</string>
+    <string name="msg_copied">已复制</string>
+    <string name="msg_regenerate">重新生成</string>
+    <string name="msg_edit">编辑后重发</string>
+    <string name="regenerate_title">重新生成这条回复？</string>
+    <string name="regenerate_text">这之后的消息会被删掉。</string>
+    <string name="edit_title">编辑消息</string>
 </resources>
