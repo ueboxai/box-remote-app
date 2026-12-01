@@ -72,7 +72,7 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume"]
 }
 ```
 
@@ -173,6 +173,11 @@ relay without a subscription it returns `402 planRequired`.
 one relay frame. Part `0` is the default. A part past the end is `404`. Clients fetch parts in order
 until they have `size` bytes. Replies often link these files by their path on the host; clients
 can match a link to an output by file name.
+
+With feature `resume`, `GET /rc/chats/<id>` also has `"live": { "seq": 12, "parts": [{ "kind": "text", "text": "…" }, { "kind": "tool", "name": "read_file" }] }`
+while the chat is running: the turn so far, in order. The half-written assistant message on disk is
+left out of `messages` then, since it lags behind. Live `text` and `tool` events carry the same
+`seq`, so after a reconnect a client starts from `live` and skips events with `seq` at or below it.
 
 ### 3.5 Acting (`operate` scope)
 

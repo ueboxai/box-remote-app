@@ -848,6 +848,8 @@ private fun LiveBlock(parts: List<TimelineItem>, modifier: Modifier = Modifier) 
     var shown by remember { mutableIntStateOf(total) }
     LaunchedEffect(total) {
         if (total < shown) shown = total
+        // 重连后一次补回来一大段：直接显示到快结尾，只把最后一点打出来
+        if (total - shown > 400) shown = total - 40
         while (shown < total) {
             shown = minOf(total, shown + maxOf(1, (total - shown) / 6))
             delay(32)

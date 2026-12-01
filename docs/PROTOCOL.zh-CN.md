@@ -63,7 +63,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume"]
 }
 ```
 
@@ -150,6 +150,8 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 `GET /rc/chats/<id>/media/<编号>/original?part=<n>`（能力 `mediaOriginal`）回电脑上存着的原图（不重新压缩），和产出一样按 512 KB 分片，用来存到手机、分享。经中转没订阅时回 `402 planRequired`。
 
 `GET /rc/chats/<id>/outputs/<编号>?part=<n>`（能力 `outputs`）以 `application/octet-stream` 回这个产出的第 `n × 512 KB` 到 `(n + 1) × 512 KB` 字节，每片都塞得进中转的一帧。`part` 默认 `0`，超出末尾回 `404`。客户端按顺序取，取满 `size` 字节为止。回复里常用电脑上的路径链接这些文件，客户端可以按文件名把链接认回产出。
+
+有能力 `resume` 时，对话正在跑的话 `GET /rc/chats/<id>` 还带 `"live": { "seq": 12, "parts": [{ "kind": "text", "text": "…" }, { "kind": "tool", "name": "read_file" }] }`，是这一轮到目前为止的内容，按发生顺序。这时盘上写到一半的那条回复不放进 `messages`（它落后、会重复）。实时的 `text`、`tool` 事件带同一套 `seq`：断线重连后客户端从 `live` 接上，跳过 `seq` 不大于它的事件。
 
 ### 3.5 操作（需要 `operate` 权限）
 

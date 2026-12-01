@@ -188,6 +188,8 @@ data class RunEvent(
     val message: String? = null,
     val status: String? = null,
     val scope: String? = null,
+    /** 这一轮里的序号；和读对话时给的 [LiveTurn.seq] 对上，重连后不重复、不漏 */
+    val seq: Long? = null,
 )
 
 @Serializable
@@ -197,7 +199,12 @@ data class ChatsResponse(val chats: List<ChatSummary> = emptyList())
 data class ChatDetailResponse(
     val messages: List<ChatMessage> = emptyList(),
     val pending: List<RunEvent> = emptyList(),
+    /** 正在跑的这一轮到目前为止的内容；没在跑就没有 */
+    val live: LiveTurn? = null,
 )
+
+@Serializable
+data class LiveTurn(val seq: Long = 0, val parts: List<TimelineItem> = emptyList())
 
 @Serializable
 data class PairResponse(

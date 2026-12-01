@@ -65,7 +65,27 @@ data class ChatState(
     val settings: ChatSettings? = null,
     /** 正在跑的这一轮按发生顺序：正文、工具、插话。插话要画在它发生的地方 */
     val liveParts: List<TimelineItem> = emptyList(),
+    /** 这一轮已经收到的最后一个序号 */
+    val liveSeq: Long = 0,
 )
+
+/** 接上一个正文或工具事件。序号不比已有的大就是收过的，跳过 */
+private fun ChatState.applyLive(event: RunEvent): ChatState {
+    val seq = event.seq
+    if (seq != null && seq <= liveSeq) return this
+    val next = if (seq != null) copy(liveSeq = seq) else this
+    return when (event.type) {
+        "text" -> {
+            val text = event.text.orEmpty()
+            next.copy(running = true, liveText = liveText + text, liveParts = liveParts.appendText(text))
+        }
+        "tool" -> {
+            val name = event.toolName.orEmpty()
+            next.copy(running = true, liveTools = liveTools + name, liveParts = liveParts + TimelineItem("tool", name = name))
+        }
+        else -> next
+    }
+}
 
 /** 跑完还没从电脑读回来的那条回复，id 用这个开头 */
 const val LIVE_PREFIX = "live-"
@@ -313,17 +333,34 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                     loadChat(chatId, attempt + 1)
                     return@launch
                 }
+                val live = detail.live
                 stateOf(chatId).update {
-                    it.copy(
-                        loaded = true,
-                        messages = detail.messages,
-                        pending = detail.pending,
-                        running = typing,
-                        liveText = if (typing) it.liveText else "",
-                        liveTools = if (typing) it.liveTools else emptyList(),
-                        liveParts = if (typing) it.liveParts else emptyList(),
-                        error = null,
-                    )
+                    if (live != null) {
+                        // 电脑给了这一轮到目前为止的样子：从它接上，再补上读的这会儿已经推过来的
+                        val resumed = it.copy(
+                            loaded = true,
+                            messages = detail.messages,
+                            pending = detail.pending,
+                            running = true,
+                            liveParts = live.parts,
+                            liveText = live.parts.filter { p -> p.kind == "text" }.joinToString("") { p -> p.text.orEmpty() },
+                            liveTools = live.parts.filter { p -> p.kind == "tool" }.mapNotNull { p -> p.name },
+                            liveSeq = live.seq,
+                            error = null,
+                        )
+                        recentEvents(chatId).filter { e -> (e.seq ?: 0) > live.seq }.fold(resumed) { state, e -> state.applyLive(e) }
+                    } else {
+                        it.copy(
+                            loaded = true,
+                            messages = detail.messages,
+                            pending = detail.pending,
+                            running = typing,
+                            liveText = if (typing) it.liveText else "",
+                            liveTools = if (typing) it.liveTools else emptyList(),
+                            liveParts = if (typing) it.liveParts else emptyList(),
+                            error = null,
+                        )
+                    }
                 }
             } catch (error: Exception) {
                 stateOf(chatId).update { it.copy(loaded = true, error = error.message) }
@@ -679,22 +716,25 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         if (event.type == "ready") {
             retry = 0
             _link.value = LinkState.Online
+            // 断开期间推过的都没收到：打开过的对话重新读一遍，正在跑的从电脑给的进度接上
+            val open = synchronized(chatStates) { chatStates.filterValues { it.value.loaded }.keys.toList() }
+            open.forEach { loadChat(it) }
+            refreshChats()
             return
         }
         val chatId = event.chatId ?: return
         val state = stateOf(chatId)
         when (event.type) {
             "started" -> {
-                state.update { it.copy(running = true, liveText = "", liveTools = emptyList(), liveParts = emptyList()) }
+                recentEvents(chatId).clear()
+                state.update {
+                    it.copy(running = true, liveText = "", liveTools = emptyList(), liveParts = emptyList(), liveSeq = event.seq ?: 0)
+                }
                 markRunning(chatId, true)
             }
-            "text" -> state.update {
-                val text = event.text.orEmpty()
-                it.copy(running = true, liveText = it.liveText + text, liveParts = it.liveParts.appendText(text))
-            }
-            "tool" -> state.update {
-                val name = event.toolName.orEmpty()
-                it.copy(running = true, liveTools = it.liveTools + name, liveParts = it.liveParts + TimelineItem("tool", name = name))
+            "text", "tool" -> {
+                remember(chatId, event)
+                state.update { it.applyLive(event) }
             }
             "approval" -> {
                 state.update { it.copy(pending = it.pending.filterNot { p -> p.toolCallId == event.toolCallId } + event) }
@@ -719,6 +759,20 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                 markRunning(chatId, false)
                 scheduleReload(chatId)
             }
+        }
+    }
+
+    /** 每条对话最近收到的正文、工具事件：读对话的那一会儿推过来的，读完要补上 */
+    private val recent = mutableMapOf<String, ArrayDeque<RunEvent>>()
+
+    private fun recentEvents(chatId: String): ArrayDeque<RunEvent> =
+        synchronized(recent) { recent.getOrPut(chatId) { ArrayDeque() } }
+
+    private fun remember(chatId: String, event: RunEvent) {
+        val list = recentEvents(chatId)
+        synchronized(list) {
+            list.addLast(event)
+            while (list.size > 200) list.removeFirst()
         }
     }
 
