@@ -120,4 +120,12 @@
     <string name="regenerate_title">Regenerate this reply?</string>
     <string name="regenerate_text">Later messages in this chat will be removed.</string>
     <string name="edit_title">Edit message</string>
+    <string name="attach">Attach</string>
+    <string name="attach_camera">Camera</string>
+    <string name="attach_photos">Photos</string>
+    <string name="attach_files">Files</string>
+    <string name="upload_failed">Upload failed</string>
+    <string name="upload_too_large">Files must be under 50 MB</string>
+    <string name="upload_wait">Still uploading</string>
+    <string name="remove">Remove</string>
 </resources>

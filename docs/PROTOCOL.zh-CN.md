@@ -62,7 +62,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload"]
 }
 ```
 
@@ -136,7 +136,8 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 - `text` 是 Markdown。
 - `tools` 按调用顺序列出工具名。
 - `outcome`（可选）：`stopped` 或 `error`。
-- `media`（可选，能力 `media`）：这条消息里工具产出的图，形如 `[{ "id": "1.0", "kind": "image" }]`。只给编号，不给路径。
+- `media`（可选，能力 `media`）：这条消息里的图，形如 `[{ "id": "1.0", "kind": "image" }]`。回复里是工具产出的图，用户消息里是用户发的图（编号形如 `3.u0`）。只给编号，不给路径。
+- `files`（可选，用户消息）：随消息发的其他文件，形如 `[{ "name": "notes.pdf", "kind": "document" }]`。`kind` 是 `document`、`excel`、`video` 或 `audio`。
 - 对话不存在时 `404 { "error": "notFound" }`。
 
 `GET /rc/chats/<id>/media/<编号>?size=thumb|full`（能力 `media`）回 JPEG，最长边不超过 360 像素（`thumb`，默认）或
@@ -194,6 +195,22 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 | `POST /rc/chats/<id>/edit` `{ "messageId", "text" }`      | 删掉这条用户消息及之后的消息，换成 `text` 重新发（原消息带的图保留） |
 
 对话正在跑时两者都回 `409 busy`；`messageId` 不存在或角色不对时回 `409 notFound`。新的一轮照常通过实时事件推过来。
+
+### 3.9 附件（能力 `upload`，需要 `operate`）
+
+文件先分片传上去，每个请求都塞得进中转的一帧；发消息时按编号带上。
+
+| 请求                                                           | 回                                       |
+| -------------------------------------------------------------- | ---------------------------------------- |
+| `POST /rc/uploads` `{ "name", "size", "mime" }`                 | `{ "id" }`；超过 50 MB 回 `413 tooLarge`  |
+| `POST /rc/uploads/<id>/chunk` `{ "index", "data" }`             | `{ "ok": true }`                         |
+| `POST /rc/uploads/<id>/finish`                                  | `{ "ok": true, "id", "name", "size" }`   |
+
+- `data` 是不超过 512 KB 原始字节的 base64。Rebox 一片传 384 KB。分片必须按顺序（`index` 从 0 起），序号不对回 `400 badRequest`。
+- 收到的字节数和 `size` 对不上时，`finish` 回 `409 incomplete`。
+- `send` 和 `POST /rc/chats` 接受 `"files": ["<id>", …]`（最多 10 个）。带了 `files` 时 `text` 可以为空。编号认不出或没传完回 `400 badRequest`。
+- 带文件的消息不插进正在跑的一轮：电脑等这一轮结束，当下一轮发。
+- 电脑按自己输入框的办法处理文件：图内联，文档和表格解析成正文，音视频和其他格式只给路径。传上来的文件一天后删除。
 
 ## 4. 实时事件
 

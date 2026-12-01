@@ -1,5 +1,11 @@
 package ai.uebox.rebox.ui.chat
 
+import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.animation.animateContentSize
+import ai.uebox.rebox.core.Attachment
+import ai.uebox.rebox.core.MAX_UPLOAD_BYTES
+import ai.uebox.rebox.core.describeAttachment
 import ai.uebox.rebox.ReboxApp
 import ai.uebox.rebox.R
 import ai.uebox.rebox.core.ChatState
@@ -144,6 +150,58 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         if (!heard.isNullOrBlank()) draft = if (draft.isBlank()) heard else "$draft $heard"
     }
 
+    // 附件：选好就开始传，传完才能发
+    val attachments = remember(chatId) { mutableStateListOf<Attachment>() }
+    var attachOpen by remember { mutableStateOf(false) }
+    val tooLarge = stringResource(R.string.upload_too_large)
+    fun startUpload(item: Attachment) {
+        scope.launch {
+            fun patch(change: (Attachment) -> Attachment) {
+                val index = attachments.indexOfFirst { it.key == item.key }
+                if (index >= 0) attachments[index] = change(attachments[index])
+            }
+            patch { it.copy(failed = false, progress = 0f) }
+            runCatching { remote.upload(context.contentResolver, item) { p -> patch { it.copy(progress = p) } } }
+                .onSuccess { id -> patch { it.copy(uploadId = id, progress = 1f) } }
+                .onFailure { error ->
+                    if ((error as? ai.uebox.rebox.net.RemoteError)?.code == "tooLarge") {
+                        attachments.removeAll { it.key == item.key }
+                        toast = tooLarge
+                    } else {
+                        patch { it.copy(failed = true) }
+                    }
+                }
+        }
+    }
+    fun attach(uris: List<Uri>) {
+        for (uri in uris) {
+            val item = describeAttachment(context.contentResolver, uri) ?: continue
+            if (item.size > MAX_UPLOAD_BYTES) {
+                toast = tooLarge
+                continue
+            }
+            attachments += item
+            startUpload(item)
+        }
+    }
+    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(9)) { attach(it) }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attach(it) }
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        if (saved) cameraUri?.let { attach(listOf(it)) }
+    }
+    fun openCamera() {
+        val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+        val file = java.io.File(dir, "photo-${System.currentTimeMillis()}.jpg")
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        cameraUri = uri
+        takePhoto.launch(uri)
+    }
+    // 应用声明了相机权限（扫码要用），系统相机也就要先拿到授权
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) openCamera()
+    }
+
     val errBusy = stringResource(R.string.err_busy)
     val errOffline = stringResource(R.string.err_offline)
     val errGeneric = stringResource(R.string.err_generic)
@@ -206,22 +264,34 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         }
     }
 
+    val uploadWait = stringResource(R.string.upload_wait)
     fun send() {
         val text = draft.trim()
-        if (text.isEmpty() || sending) return
+        if ((text.isEmpty() && attachments.isEmpty()) || sending) return
+        if (attachments.any { !it.ready }) {
+            toast = uploadWait
+            return
+        }
+        val files = attachments.toList()
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
         sending = true
         scope.launch {
             if (chatId == null) {
-                remote.newChat(text, draftModel, draftApproval, draftProject)
+                remote.newChat(text, draftModel, draftApproval, draftProject, files)
                     .onSuccess {
                         draft = ""
+                        attachments.clear()
                         onCreated(it)
                     }
                     .onFailure { toast = errOffline }
             } else {
-                val error = remote.send(chatId, text)
-                if (error == null) draft = "" else toast = describe(error)
+                val error = remote.send(chatId, text, files)
+                if (error == null) {
+                    draft = ""
+                    attachments.clear()
+                } else {
+                    toast = describe(error)
+                }
             }
             sending = false
         }
@@ -403,7 +473,36 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         }
 
         if (canOperate) {
+            val canAttach = "upload" in features
             Composer(
+                leading = if (canAttach) {
+                    {
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .pressable { attachOpen = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(RbIcons.Plus, stringResource(R.string.attach), Modifier.size(22.dp), tint = colors.textSecondary)
+                        }
+                    }
+                } else {
+                    null
+                },
+                top = if (attachments.isNotEmpty()) {
+                    {
+                        AttachmentTray(
+                            attachments,
+                            onRemove = { item -> attachments.removeAll { it.key == item.key } },
+                            onRetry = ::startUpload,
+                            modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
+                        )
+                    }
+                } else {
+                    null
+                },
+                canSend = attachments.isNotEmpty(),
                 onVoice = if (canVoice) {
                     { voice.launch(voiceIntent) }
                 } else {
@@ -433,6 +532,30 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                     .padding(16.dp),
             )
         }
+    }
+
+    if (attachOpen) {
+        AttachSheet(
+            onDismiss = { attachOpen = false },
+            onCamera = {
+                attachOpen = false
+                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    openCamera()
+                } else {
+                    cameraPermission.launch(android.Manifest.permission.CAMERA)
+                }
+            },
+            onPhotos = {
+                attachOpen = false
+                pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onFiles = {
+                attachOpen = false
+                pickFiles.launch(arrayOf("*/*"))
+            },
+        )
     }
 
     confirmRegenerate?.let { message ->
@@ -475,8 +598,9 @@ private fun MessageItem(
     if (message.isUser) {
         var menu by remember { mutableStateOf(false) }
         val haptic = LocalHapticFeedback.current
-        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Text(
+        Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            UserAttachments(message, chatId)
+            if (message.text.isNotBlank()) Text(
                 message.text,
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.text,
@@ -867,11 +991,13 @@ private fun Composer(
     autoFocus: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     onVoice: (() -> Unit)? = null,
+    top: (@Composable () -> Unit)? = null,
+    canSend: Boolean = false,
 ) {
     val colors = Rb.colors
     val focus = remember { FocusRequester() }
     LaunchedEffect(autoFocus) { if (autoFocus) focus.requestFocus() }
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
@@ -879,65 +1005,72 @@ private fun Composer(
             .clip(RoundedCornerShape(26.dp))
             .background(colors.surface)
             .border(1.dp, colors.border, RoundedCornerShape(26.dp))
-            .padding(start = if (leading != null) 6.dp else 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.Bottom,
+            .animateContentSize(),
     ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(10.dp))
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
-            cursorBrush = SolidColor(colors.text),
-            maxLines = 6,
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(focus)
-                .heightIn(min = 44.dp)
-                .padding(vertical = 10.dp),
-            decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty()) {
-                        Text(stringResource(R.string.composer_hint), style = MaterialTheme.typography.bodyLarge, color = colors.textMuted)
-                    }
-                    inner()
-                }
-            },
-        )
-        if (onVoice != null && value.isBlank()) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .pressable(onClick = onVoice),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(RbIcons.Mic, stringResource(R.string.voice_input), Modifier.size(21.dp), tint = colors.textSecondary)
+        top?.invoke()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = if (leading != null) 6.dp else 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(10.dp))
             }
-        }
-        val showStop = running && value.isBlank()
-        AnimatedContent(
-            targetState = showStop,
-            transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
-            label = "sendStop",
-        ) { stop ->
-            val enabled = stop || (value.isNotBlank() && !sending)
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(if (stop) colors.dangerTint else if (enabled) colors.inverse else colors.raised)
-                    .pressable(enabled = enabled, onClick = if (stop) onStop else onSend),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    if (stop) RbIcons.Stop else RbIcons.Send,
-                    stringResource(if (stop) R.string.stop else R.string.send),
-                    Modifier.size(20.dp),
-                    tint = if (stop) colors.danger else if (enabled) colors.onInverse else colors.textMuted,
-                )
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+                cursorBrush = SolidColor(colors.text),
+                maxLines = 6,
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focus)
+                    .heightIn(min = 44.dp)
+                    .padding(vertical = 10.dp),
+                decorationBox = { inner ->
+                    Box {
+                        if (value.isEmpty()) {
+                            Text(stringResource(R.string.composer_hint), style = MaterialTheme.typography.bodyLarge, color = colors.textMuted)
+                        }
+                        inner()
+                    }
+                },
+            )
+            if (onVoice != null && value.isBlank() && !canSend) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .pressable(onClick = onVoice),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(RbIcons.Mic, stringResource(R.string.voice_input), Modifier.size(21.dp), tint = colors.textSecondary)
+                }
+            }
+            val showStop = running && value.isBlank() && !canSend
+            AnimatedContent(
+                targetState = showStop,
+                transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
+                label = "sendStop",
+            ) { stop ->
+                val enabled = stop || ((value.isNotBlank() || canSend) && !sending)
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(if (stop) colors.dangerTint else if (enabled) colors.inverse else colors.raised)
+                        .pressable(enabled = enabled, onClick = if (stop) onStop else onSend),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (stop) RbIcons.Stop else RbIcons.Send,
+                        stringResource(if (stop) R.string.stop else R.string.send),
+                        Modifier.size(20.dp),
+                        tint = if (stop) colors.danger else if (enabled) colors.onInverse else colors.textMuted,
+                    )
+                }
             }
         }
     }

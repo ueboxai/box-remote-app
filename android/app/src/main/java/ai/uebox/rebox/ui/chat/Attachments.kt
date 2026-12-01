@@ -1,0 +1,301 @@
+package ai.uebox.rebox.ui.chat
+
+import ai.uebox.rebox.R
+import ai.uebox.rebox.core.Attachment
+import ai.uebox.rebox.data.ChatMessage
+import ai.uebox.rebox.ui.components.Pill
+import ai.uebox.rebox.ui.components.RbIcons
+import ai.uebox.rebox.ui.components.pressable
+import ai.uebox.rebox.ui.theme.Rb
+import android.content.ContentResolver
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import android.text.format.Formatter
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** 「+」弹出来的：拍照、照片、文件 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AttachSheet(onDismiss: () -> Unit, onCamera: () -> Unit, onPhotos: () -> Unit, onFiles: () -> Unit) {
+    val colors = Rb.colors
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.borderStrong),
+            )
+        },
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            AttachTile(RbIcons.Camera, stringResource(R.string.attach_camera), onCamera, Modifier.weight(1f))
+            AttachTile(RbIcons.Photo, stringResource(R.string.attach_photos), onPhotos, Modifier.weight(1f))
+            AttachTile(RbIcons.File, stringResource(R.string.attach_files), onFiles, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun AttachTile(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier) {
+    val colors = Rb.colors
+    Column(
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(colors.raised)
+            .pressable(onClick = onClick)
+            .padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null, Modifier.size(24.dp), tint = colors.text)
+        Spacer(Modifier.height(8.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+    }
+}
+
+/** 输入框上方那一排待发的附件 */
+@Composable
+fun AttachmentTray(
+    items: List<Attachment>,
+    onRemove: (Attachment) -> Unit,
+    onRetry: (Attachment) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp),
+    ) {
+        items(items, key = { it.key }) { item ->
+            if (item.isImage) ImageChip(item, onRemove, onRetry) else FileChip(item, onRemove, onRetry)
+        }
+    }
+}
+
+@Composable
+private fun ImageChip(item: Attachment, onRemove: (Attachment) -> Unit, onRetry: (Attachment) -> Unit) {
+    val colors = Rb.colors
+    val thumb = rememberUriThumb(item.uri.toString())
+    Box(Modifier.size(64.dp)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.raised)
+                .pressable(enabled = item.failed) { onRetry(item) },
+            contentAlignment = Alignment.Center,
+        ) {
+            thumb?.let { Image(it, stringResource(R.string.image), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+            UploadOverlay(item)
+        }
+        RemoveDot(Modifier.align(Alignment.TopEnd)) { onRemove(item) }
+    }
+}
+
+@Composable
+private fun FileChip(item: Attachment, onRemove: (Attachment) -> Unit, onRetry: (Attachment) -> Unit) {
+    val colors = Rb.colors
+    val context = LocalContext.current
+    Box(Modifier.height(64.dp)) {
+        Row(
+            Modifier
+                .height(64.dp)
+                .widthIn(max = 220.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.raised)
+                .pressable(enabled = item.failed) { onRetry(item) }
+                .padding(start = 10.dp, end = 30.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surface),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!item.ready && !item.failed) {
+                    CircularProgressIndicator(
+                        progress = { item.progress },
+                        modifier = Modifier.size(22.dp),
+                        color = colors.text,
+                        trackColor = colors.border,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(if (item.failed) RbIcons.Retry else RbIcons.File, null, Modifier.size(20.dp), tint = if (item.failed) colors.danger else colors.textSecondary)
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    item.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis,
+                )
+                Text(
+                    when {
+                        item.failed -> stringResource(R.string.upload_failed)
+                        !item.ready -> "${(item.progress * 100).toInt()}%"
+                        item.size > 0 -> Formatter.formatShortFileSize(context, item.size)
+                        else -> ""
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (item.failed) colors.danger else colors.textMuted,
+                    maxLines = 1,
+                )
+            }
+        }
+        RemoveDot(Modifier.align(Alignment.TopEnd)) { onRemove(item) }
+    }
+}
+
+@Composable
+private fun UploadOverlay(item: Attachment) {
+    val colors = Rb.colors
+    if (item.ready) return
+    Box(Modifier.fillMaxSize().background(colors.page.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+        if (item.failed) {
+            Icon(RbIcons.Retry, stringResource(R.string.upload_failed), Modifier.size(22.dp), tint = colors.danger)
+        } else {
+            CircularProgressIndicator(
+                progress = { item.progress },
+                modifier = Modifier.size(24.dp),
+                color = colors.text,
+                trackColor = colors.border,
+                strokeWidth = 2.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemoveDot(modifier: Modifier, onClick: () -> Unit) {
+    val colors = Rb.colors
+    Box(
+        modifier
+            .padding(2.dp)
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(colors.inverse)
+            .pressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(RbIcons.Close, stringResource(R.string.remove), Modifier.size(12.dp), tint = colors.onInverse)
+    }
+}
+
+/** 用户消息带的图和文件，靠右排在气泡上面 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UserAttachments(message: ChatMessage, chatId: String?) {
+    if (message.localImages.isEmpty() && message.media.isEmpty() && message.files.isEmpty()) return
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalAlignment = Alignment.End) {
+        if (message.localImages.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(message.localImages) { uri ->
+                    val thumb = rememberUriThumb(uri)
+                    Box(Modifier.size(132.dp).clip(RoundedCornerShape(14.dp)).background(Rb.colors.raised)) {
+                        thumb?.let { Image(it, stringResource(R.string.image), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                    }
+                }
+            }
+        } else if (chatId != null && message.media.isNotEmpty()) {
+            MediaStrip(chatId, message.media)
+        }
+        if (message.files.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = if (message.localImages.isEmpty() && message.media.isEmpty()) 0.dp else 6.dp),
+            ) {
+                message.files.forEach { Pill(it.name, RbIcons.File) }
+            }
+        }
+    }
+}
+
+/** 本机图片的缩略图（照片的旋转方向按 EXIF 摆正） */
+@Composable
+fun rememberUriThumb(uri: String, edge: Int = 320): ImageBitmap? {
+    val resolver = LocalContext.current.contentResolver
+    val image by produceState<ImageBitmap?>(null, uri) {
+        value = withContext(Dispatchers.IO) { runCatching { decodeThumb(resolver, Uri.parse(uri), edge) }.getOrNull() }
+    }
+    return image
+}
+
+private fun decodeThumb(resolver: ContentResolver, uri: Uri, edge: Int): ImageBitmap? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val source = ImageDecoder.createSource(resolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val scale = minOf(1f, edge.toFloat() / maxOf(info.size.width, info.size.height))
+            decoder.setTargetSize(maxOf(1, (info.size.width * scale).toInt()), maxOf(1, (info.size.height * scale).toInt()))
+        }.asImageBitmap()
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= edge) sample *= 2
+    return resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    }?.asImageBitmap()
+}

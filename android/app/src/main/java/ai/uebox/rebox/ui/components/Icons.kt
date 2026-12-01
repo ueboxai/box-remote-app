@@ -94,6 +94,23 @@ object RbIcons {
         moveTo(19f, 12f); quadTo(19f, 19f, 12f, 19f); quadTo(5f, 19f, 5f, 12f); quadTo(5f, 5f, 12f, 5f); lineTo(16f, 5f)
         moveTo(13f, 2f); lineTo(16f, 5f); lineTo(13f, 8f)
     }
+    val Camera = icon("camera") {
+        moveTo(5f, 7.5f); lineTo(8f, 7.5f); lineTo(9.5f, 5f); lineTo(14.5f, 5f); lineTo(16f, 7.5f); lineTo(19f, 7.5f)
+        quadTo(21f, 7.5f, 21f, 9.5f); lineTo(21f, 17f); quadTo(21f, 19f, 19f, 19f); lineTo(5f, 19f)
+        quadTo(3f, 19f, 3f, 17f); lineTo(3f, 9.5f); quadTo(3f, 7.5f, 5f, 7.5f); close()
+        moveTo(8.5f, 13f); arcTo(3.5f, 3.5f, 0f, false, false, 15.5f, 13f); arcTo(3.5f, 3.5f, 0f, false, false, 8.5f, 13f); close()
+    }
+    val Photo = icon("photo") {
+        moveTo(6f, 4f); lineTo(18f, 4f); quadTo(20f, 4f, 20f, 6f); lineTo(20f, 18f); quadTo(20f, 20f, 18f, 20f)
+        lineTo(6f, 20f); quadTo(4f, 20f, 4f, 18f); lineTo(4f, 6f); quadTo(4f, 4f, 6f, 4f); close()
+        moveTo(7.5f, 9f); arcTo(1.5f, 1.5f, 0f, false, false, 10.5f, 9f); arcTo(1.5f, 1.5f, 0f, false, false, 7.5f, 9f); close()
+        moveTo(4f, 16.5f); lineTo(9f, 12f); lineTo(13f, 15.5f); lineTo(15.5f, 13f); lineTo(20f, 17f)
+    }
+    val File = icon("file") {
+        moveTo(7f, 3f); lineTo(14f, 3f); lineTo(19f, 8f); lineTo(19f, 19f); quadTo(19f, 21f, 17f, 21f)
+        lineTo(7f, 21f); quadTo(5f, 21f, 5f, 19f); lineTo(5f, 5f); quadTo(5f, 3f, 7f, 3f); close()
+        moveTo(14f, 3f); lineTo(14f, 8f); lineTo(19f, 8f)
+    }
     val Plus = icon("plus") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
     val Check = icon("check") { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) }
     val Close = icon("close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }

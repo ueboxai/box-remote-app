@@ -120,4 +120,12 @@
     <string name="regenerate_title">重新生成这条回复？</string>
     <string name="regenerate_text">这之后的消息会被删掉。</string>
     <string name="edit_title">编辑消息</string>
+    <string name="attach">添加附件</string>
+    <string name="attach_camera">拍照</string>
+    <string name="attach_photos">照片</string>
+    <string name="attach_files">文件</string>
+    <string name="upload_failed">上传失败</string>
+    <string name="upload_too_large">文件不能超过 50 MB</string>
+    <string name="upload_wait">还在上传</string>
+    <string name="remove">移除</string>
 </resources>

@@ -1,6 +1,9 @@
 package ai.uebox.rebox.core
 
 import ai.uebox.rebox.data.ChatMessage
+import ai.uebox.rebox.data.FileRef
+import android.content.ContentResolver
+import android.util.Base64
 import ai.uebox.rebox.data.ChatSettings
 import ai.uebox.rebox.data.TimelineItem
 import ai.uebox.rebox.data.ModelRef
@@ -286,14 +289,40 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
 
     // ── 操作 ──────────────────────────────────────────────────────────────
 
+    /**
+     * 把一个附件分片传到电脑，回上传编号。[onProgress] 给 0..1。
+     * 失败抛异常（[RemoteError] 带电脑给的错误码）。
+     */
+    suspend fun upload(resolver: ContentResolver, item: Attachment, onProgress: (Float) -> Unit): String = withContext(Dispatchers.IO) {
+        val api = api ?: throw RemoteError(0, "offline")
+        val source = uploadSource(resolver, item)
+        if (source.size > MAX_UPLOAD_BYTES) throw RemoteError(413, "tooLarge")
+        if (source.size <= 0) throw RemoteError(400, "empty")
+        val id = api.uploadBegin(source.name, source.size, source.mime)
+        val buffer = ByteArray(UPLOAD_CHUNK_BYTES)
+        var sent = 0L
+        var index = 0
+        source.open().use { input ->
+            while (true) {
+                val read = input.readChunk(buffer)
+                if (read <= 0) break
+                api.uploadChunk(id, index++, Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP))
+                sent += read
+                onProgress((sent.toFloat() / source.size).coerceAtMost(1f))
+            }
+        }
+        api.uploadFinish(id)
+        id
+    }
+
     /** 回 null 表示成功，否则是错误码 */
-    suspend fun send(chatId: String, text: String): String? = act {
-        val steered = it.send(chatId, text)
+    suspend fun send(chatId: String, text: String, attachments: List<Attachment> = emptyList()): String? = act {
+        val steered = it.send(chatId, text, attachments.mapNotNull { a -> a.uploadId })
         stateOf(chatId).update { state ->
             // 电脑说插进去了：画在这一轮里此刻的位置。否则就是新的一轮
             if (steered) return@update state.copy(running = true, liveParts = state.liveParts + TimelineItem("steer", text))
             state.copy(
-                messages = state.messages + ChatMessage(id = "local-${System.nanoTime()}", role = "user", text = text),
+                messages = state.messages + localUserMessage(text, attachments),
                 running = true,
                 liveText = "",
                 liveTools = emptyList(),
@@ -307,15 +336,17 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         model: ModelRef? = null,
         approvalMode: String? = null,
         project: ProjectRef? = null,
+        attachments: List<Attachment> = emptyList(),
     ): Result<String> = runCatching {
-        val chatId = api?.newChat(text, model, approvalMode, project) ?: error("offline")
+        val chatId = api?.newChat(text, model, approvalMode, project, attachments.mapNotNull { it.uploadId }) ?: error("offline")
         stateOf(chatId).value = ChatState(
             loaded = true,
-            messages = listOf(ChatMessage(id = "local", role = "user", text = text)),
+            messages = listOf(localUserMessage(text, attachments)),
             running = true,
         )
+        val title = text.ifBlank { attachments.firstOrNull()?.name.orEmpty() }
         _chats.update { list ->
-            listOf(ChatSummary(id = chatId, title = text.take(20), updatedAt = System.currentTimeMillis(), running = true)) + list
+            listOf(ChatSummary(id = chatId, title = title.take(20), updatedAt = System.currentTimeMillis(), running = true)) + list
         }
         chatId
     }
@@ -454,6 +485,14 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         images.put(key, bitmap)
         return bitmap
     }
+
+    private fun localUserMessage(text: String, attachments: List<Attachment>) = ChatMessage(
+        id = "local-${System.nanoTime()}",
+        role = "user",
+        text = text,
+        files = attachments.filterNot { it.isImage }.map { FileRef(it.name, fileKind(it.name)) },
+        localImages = attachments.filter { it.isImage }.map { it.uri.toString() },
+    )
 
     private suspend fun act(block: suspend (RemoteApi) -> Unit): String? {
         val api = api ?: return "offline"

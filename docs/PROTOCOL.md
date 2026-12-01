@@ -70,7 +70,7 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload"]
 }
 ```
 
@@ -144,8 +144,11 @@ Pinned chats first, then newest first. `preview` and `project` are optional. `up
 - `text` is Markdown.
 - `tools` lists tool names in call order.
 - `outcome` (optional): `stopped` or `error`.
-- `media` (optional, feature `media`): images produced by tools in this message, as
-  `[{ "id": "1.0", "kind": "image" }]`. Only ids are given, never paths.
+- `media` (optional, feature `media`): images in this message, as
+  `[{ "id": "1.0", "kind": "image" }]`. On assistant messages these are images produced by tools;
+  on user messages, images the user sent (ids like `3.u0`). Only ids are given, never paths.
+- `files` (optional, user messages): other files sent with the message, as
+  `[{ "name": "notes.pdf", "kind": "document" }]`. `kind` is `document`, `excel`, `video` or `audio`.
 - `404 { "error": "notFound" }` if the chat doesn't exist.
 
 `GET /rc/chats/<id>/media/<mediaId>?size=thumb|full` (feature `media`) returns the image as JPEG,
@@ -229,6 +232,28 @@ before the first run starts.
 
 Both return `409 busy` while the chat is running and `409 notFound` when `messageId` isn't a
 message of the right role. The new run streams through the usual live events.
+
+### 3.9 Attachments (feature `upload`, `operate` scope)
+
+Files go up in chunks first, so each request fits in one relay frame, then a message refers to them
+by id.
+
+| Request                                                        | Response                                 |
+| -------------------------------------------------------------- | ---------------------------------------- |
+| `POST /rc/uploads` `{ "name", "size", "mime" }`                 | `{ "id" }`; `413 tooLarge` over 50 MB    |
+| `POST /rc/uploads/<id>/chunk` `{ "index", "data" }`             | `{ "ok": true }`                         |
+| `POST /rc/uploads/<id>/finish`                                  | `{ "ok": true, "id", "name", "size" }`   |
+
+- `data` is base64 of at most 512 KB of raw bytes. Rebox sends 384 KB chunks. Chunks must arrive
+  in order (`index` from 0); a wrong index is `400 badRequest`.
+- `finish` returns `409 incomplete` if the bytes received don't add up to `size`.
+- `send` and `POST /rc/chats` take `"files": ["<id>", …]` (up to 10). `text` may be empty when
+  `files` isn't. An unknown or unfinished id is `400 badRequest`.
+- A message with files is never steered into a running turn; the host waits for the turn to end and
+  sends it as the next one.
+- The host treats files the way its own composer does: images inline, documents and spreadsheets
+  parsed to text, audio and video passed by path, anything else passed by path. Uploads are
+  deleted after a day.
 
 ## 4. Live events
 

@@ -11,6 +11,7 @@ import ai.uebox.rebox.data.ChatsResponse
 import ai.uebox.rebox.data.ErrorBody
 import ai.uebox.rebox.data.NewChatResponse
 import ai.uebox.rebox.data.PairResponse
+import ai.uebox.rebox.data.UploadResponse
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -85,9 +86,11 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         model: ModelRef? = null,
         approvalMode: String? = null,
         project: ProjectRef? = null,
+        files: List<String> = emptyList(),
     ): String? {
         val body = buildJsonObject {
             put("text", text)
+            if (files.isNotEmpty()) put("files", JsonArray(files.map { JsonPrimitive(it) }))
             if (model != null || approvalMode != null) put("settings", settingsJson(model, approvalMode, null))
             if (project != null) {
                 put(
@@ -129,9 +132,35 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         return result.bytes?.takeIf { result.status in 200..299 }
     }
 
+    /** 开始一个上传，回编号 */
+    suspend fun uploadBegin(name: String, size: Long, mime: String): String {
+        val body = buildJsonObject {
+            put("name", name)
+            put("size", size)
+            put("mime", mime)
+        }.toString()
+        return json.decodeFromString<UploadResponse>(call("POST", "/rc/uploads", body)).id
+    }
+
+    suspend fun uploadChunk(id: String, index: Int, data: String) {
+        val body = buildJsonObject {
+            put("index", index)
+            put("data", data)
+        }.toString()
+        call("POST", "/rc/uploads/${enc(id)}/chunk", body)
+    }
+
+    suspend fun uploadFinish(id: String) {
+        call("POST", "/rc/uploads/${enc(id)}/finish", "{}")
+    }
+
     /** 回 true 表示电脑把它插进了正在跑的那一轮 */
-    suspend fun send(chatId: String, text: String): Boolean {
-        val body = call("POST", "/rc/chats/${enc(chatId)}/send", buildJsonObject { put("text", text) }.toString())
+    suspend fun send(chatId: String, text: String, files: List<String> = emptyList()): Boolean {
+        val payload = buildJsonObject {
+            put("text", text)
+            if (files.isNotEmpty()) put("files", JsonArray(files.map { JsonPrimitive(it) }))
+        }
+        val body = call("POST", "/rc/chats/${enc(chatId)}/send", payload.toString())
         return runCatching { json.decodeFromString<SendResult>(body).data?.steered == true }.getOrDefault(false)
     }
 
