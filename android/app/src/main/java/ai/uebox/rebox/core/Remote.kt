@@ -174,7 +174,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         }
         val stored = store.secrets(host.id)
         secrets = stored
-        val next = stored?.let { routesFor(host.lanUrls, host.baseUrl, host.relayHostId, it.relayKey) }
+        val next = stored?.let { routesFor(host.lanUrls, host.relayOrigins, host.relayHostId, it.relayKey) }
         transport = next
         routeJob?.cancel()
         routeJob = next?.let { t -> scope.launch { t.route.collect { _route.value = it } } }
@@ -204,7 +204,8 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
 
     /** 用配对链接换令牌、存好、切过去。失败抛 [RemoteError] 或网络异常 */
     suspend fun pair(link: PairingLink) {
-        val transport = routesFor(link.lan, link.baseUrl, link.relayHostId, link.relayKey)
+        val relayOrigins = if (link.relayHostId != null) listOf(link.baseUrl) + link.relays else emptyList()
+        val transport = routesFor(link.lan, relayOrigins, link.relayHostId, link.relayKey)
         try {
             val result = RemoteApi(transport) { null }.pair(link.code, deviceName())
             if (result.protocol > PROTOCOL) throw RemoteError(426, "protocolTooNew")
@@ -216,6 +217,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                 scope = result.scope,
                 product = result.product?.name,
                 lan = link.lan,
+                relays = link.relays,
             )
             store.save(host, HostSecrets(result.token, link.relayKey))
         } finally {
@@ -223,13 +225,13 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         }
     }
 
-    private fun routesFor(lan: List<String>, base: String, relayHostId: String?, relayKey: String?): RouteTransport =
+    private fun routesFor(lan: List<String>, relayOrigins: List<String>, relayHostId: String?, relayKey: String?): RouteTransport =
         RouteTransport(
             lanUrls = lan,
-            relay = if (relayHostId != null && relayKey != null) {
-                { RelayTransport(base, relayHostId, relayKey) }
+            relays = if (relayHostId != null && relayKey != null) {
+                relayOrigins.map { origin -> { RelayTransport(origin, relayHostId, relayKey) } }
             } else {
-                null
+                emptyList()
             },
         )
 

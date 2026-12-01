@@ -40,7 +40,7 @@ http://<address>:<port>/?code=<CODE>&lan=<address>:<port>,…
 **Relay**
 
 ```
-https://<relay-origin>/relay/h/<hostId>/#k=<key>&code=<CODE>&lan=<address>:<port>,…
+https://<relay-origin>/relay/h/<hostId>/#k=<key>&code=<CODE>&lan=<address>:<port>,…&relays=<origin>,…
 ```
 
 One link should carry every route the host has: when the relay is online, the host gives the relay
@@ -53,6 +53,8 @@ the rest in `lan`. Hosts should show the link as a QR code.
   first. Clients probe all of them in parallel (`GET /rc/info` with a short timeout), use the first
   that answers, and fall back to the relay when none does. They should probe again on each
   reconnect, so a phone that comes home switches back to the LAN.
+- `relays` (optional, relay links only) — other relays the host is connected to, as origins
+  (`https://relay.example.com`), comma-separated. See 6.5.
 - `key` — 32 random bytes, base64url without padding. It is in the URL **fragment**, so browsers
   never send it to the relay. It is the end-to-end key for the relay channel (section 6).
 
@@ -398,6 +400,15 @@ subscribers `plan`; each tier has a cap on hosts, clients per host and traffic p
   adds `tier` and `upgradeUrl`, and answers their endpoints with `402 { "error": "planRequired" }`.
   The official hosts withhold `mediaFull`, `upload` and `outputs`. Over the LAN nothing is withheld.
 - Clients should show a withheld feature as locked and open `upgradeUrl` in the browser, not hide it.
+
+### 6.5 Several relays
+
+A host may stay connected to several relays at once, for example one in mainland China and one
+overseas. The pairing link points at one of them and lists the others in `relays`. The client keeps
+the whole list and, when it has to use a relay, opens a channel on each and sends `GET /rc/info`
+through all of them; it uses the first that answers and closes the rest. The answer goes all the
+way to the host, so the winner is the fastest path end to end, wherever the phone and the computer
+are. The relay key and `hostId` are the same on every relay.
 
 ## 7. Implementing a host
 

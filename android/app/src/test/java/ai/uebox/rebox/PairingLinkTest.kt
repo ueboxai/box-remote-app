@@ -55,4 +55,14 @@ class PairingLinkTest {
         assertNull(PairingLink.parse("https://x.com/relay/h/host_abcdefghijklmnopqrstuvwxyz/#code=ABCD2345"))
         assertNull(PairingLink.parse("ftp://1.2.3.4/?code=ABCD2345"))
     }
+
+    @Test
+    fun relayLinkCarriesOtherRelays() {
+        val link = PairingLink.parse(
+            "https://token.uebox.ai/relay/h/host_abcdefghijklmnopqrstuvwxyz/#k=KEY&code=ZXCV5678" +
+                "&relays=https://relay.ue5box.com,javascript:alert(1),https://token.uebox.ai/",
+        )!!
+        assertEquals("https://token.uebox.ai", link.baseUrl)
+        assertEquals(listOf("https://relay.ue5box.com"), link.relays)
+    }
 }

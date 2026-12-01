@@ -16,9 +16,14 @@ data class Host(
     val product: String? = null,
     /** 局域网候选地址（`http://地址:端口`），连接时先试这些，都不通再走中转 */
     val lan: List<String> = emptyList(),
+    /** 电脑同时连着的其余中转；和 [baseUrl] 一起比，挑通得快的 */
+    val relays: List<String> = emptyList(),
     val pairedAt: Long = System.currentTimeMillis(),
 ) {
     val viaRelay: Boolean get() = relayHostId != null
+
+    /** 能试的中转：[baseUrl] 在前 */
+    val relayOrigins: List<String> get() = if (viaRelay) (listOf(baseUrl) + relays).distinct() else emptyList()
 
     /** 局域网能试的地址：老数据只有 baseUrl */
     val lanUrls: List<String> get() = lan.ifEmpty { if (viaRelay) emptyList() else listOf(baseUrl) }

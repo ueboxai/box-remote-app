@@ -22,14 +22,15 @@ import java.util.concurrent.TimeUnit
 enum class Route { Lan, Relay }
 
 /**
- * 一台电脑可能有好几条路：几个局域网地址，外加一条中转。每次需要连接时先并行试局域网
- * （`GET /rc/info`，很快超时），哪个先通就用哪个；都不通再走中转。
+ * 一台电脑可能有好几条路：几个局域网地址，外加一到几台中转。每次需要连接时先并行试局域网
+ * （`GET /rc/info`，很快超时），哪个先通就用哪个；都不通再并行试中转，经中转一路问到电脑，
+ * 先答的那台就是这会儿最快的（在大陆一般是大陆那台，在海外是海外那台）。
  *
  * 连不上的请求不重发（发消息可能已经到了），只是把当前路线作废，下一次请求重新挑。
  */
 class RouteTransport(
     private val lanUrls: List<String>,
-    private val relay: (() -> Transport)?,
+    private val relays: List<() -> Transport>,
     private val probeClient: OkHttpClient = probeHttp,
 ) : Transport {
     private val lock = Mutex()
@@ -45,7 +46,7 @@ class RouteTransport(
         val lan = fastestLan()
         val (next, kind) = when {
             lan != null -> LanTransport(lan) to Route.Lan
-            relay != null -> relay.invoke() to Route.Relay
+            relays.isNotEmpty() -> fastestRelay() to Route.Relay
             lanUrls.isNotEmpty() -> LanTransport(lanUrls.first()) to Route.Lan
             else -> throw IOException("no route")
         }
@@ -74,6 +75,36 @@ class RouteTransport(
                 found
             }
         }
+    }
+
+    /** 只有一台直接用；几台就并行经中转问电脑 `/rc/info`，用先答的，其余关掉。都不答用第一台 */
+    private suspend fun fastestRelay(): Transport {
+        if (relays.size == 1) return relays.first().invoke()
+        val candidates = relays.map { it.invoke() }
+        val winner = withTimeoutOrNull(RELAY_PROBE_TIMEOUT_MS) {
+            coroutineScope {
+                val probes = candidates.map { transport ->
+                    async(Dispatchers.IO) {
+                        transport.takeIf {
+                            runCatching { it.request("GET", "/rc/info", null, null).status in 200..299 }.getOrDefault(false)
+                        }
+                    }
+                }
+                var found: Transport? = null
+                val pending = probes.toMutableList()
+                while (found == null && pending.isNotEmpty()) {
+                    val (done, value) = select {
+                        pending.forEach { probe -> probe.onAwait { probe to it } }
+                    }
+                    pending.remove(done)
+                    found = value
+                }
+                pending.forEach { it.cancel() }
+                found
+            }
+        }
+        candidates.filter { it !== winner }.forEach { it.close() }
+        return winner ?: relays.first().invoke()
     }
 
     private fun reachable(url: String): Boolean = runCatching {
@@ -151,6 +182,7 @@ class RouteTransport(
 
     companion object {
         private const val PROBE_TIMEOUT_MS = 2_500L
+        private const val RELAY_PROBE_TIMEOUT_MS = 8_000L
 
         private val probeHttp: OkHttpClient by lazy {
             sharedHttp.newBuilder()

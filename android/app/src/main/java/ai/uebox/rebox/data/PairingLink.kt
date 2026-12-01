@@ -8,6 +8,7 @@ import java.net.URI
  * - 中转：`https://relay.example.com/relay/h/<主机 id>/#k=<密钥>&code=ABCD2345&lan=192.168.1.5:17880`
  *
  * `lan` 是电脑的其他局域网地址，连接时都试一遍，通了就不走中转。
+ * `relays` 是电脑同时连着的其余中转（如 `https://relay.ue5box.com`），手机挑通得快的那台。
  */
 data class PairingLink(
     val baseUrl: String,
@@ -16,6 +17,8 @@ data class PairingLink(
     val relayKey: String? = null,
     /** 局域网候选地址，`http://地址:端口`。局域网链接的第一个就是链接本身 */
     val lan: List<String> = emptyList(),
+    /** 其余中转的地址（不含 [baseUrl]） */
+    val relays: List<String> = emptyList(),
 ) {
     companion object {
         private val RELAY_PATH = Regex("^/relay/h/([A-Za-z0-9_-]{22,64})/?$")
@@ -39,7 +42,14 @@ data class PairingLink(
                 val params = query(uri.rawFragment)
                 val key = params["k"]?.takeIf { it.isNotBlank() } ?: return null
                 val code = params["code"]?.takeIf { CODE.matches(it) } ?: return null
-                PairingLink(origin, code.uppercase(), relay.groupValues[1], key, lanList(params["lan"]))
+                PairingLink(
+                    origin,
+                    code.uppercase(),
+                    relay.groupValues[1],
+                    key,
+                    lanList(params["lan"]),
+                    relayList(params["relays"]) - origin,
+                )
             } else {
                 val params = query(uri.rawQuery)
                 val code = params["code"]?.takeIf { CODE.matches(it) } ?: return null
@@ -52,6 +62,11 @@ data class PairingLink(
 
         private fun lanList(raw: String?): List<String> =
             raw.orEmpty().split(',').map { it.trim() }.filter { LAN_ENTRY.matches(it) }.map { "http://$it" }.distinct()
+
+        private val ORIGIN = Regex("""^https?://[A-Za-z0-9.\-]+(:\d{1,5})?$""")
+
+        private fun relayList(raw: String?): List<String> =
+            raw.orEmpty().split(',').map { it.trim().trimEnd('/') }.filter { ORIGIN.matches(it) }.distinct()
 
         private fun query(raw: String?): Map<String, String> =
             raw.orEmpty().split('&').mapNotNull { part ->
