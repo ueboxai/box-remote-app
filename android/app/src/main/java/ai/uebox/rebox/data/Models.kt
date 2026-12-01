@@ -1,0 +1,118 @@
+package ai.uebox.rebox.data
+
+import kotlinx.serialization.Serializable
+
+/** 配对过的一台桌面端 */
+@Serializable
+data class Host(
+    val id: String,
+    val name: String,
+    /** 局域网：`http://192.168.1.5:17880`；中转：`https://relay.example.com` */
+    val baseUrl: String,
+    /** 经中转时的主机 id；局域网直连为 null */
+    val relayHostId: String? = null,
+    val scope: String = "read",
+    /** 电脑上跑的产品，如 GDBox、UEBox；老版本电脑不报就是 null */
+    val product: String? = null,
+    val pairedAt: Long = System.currentTimeMillis(),
+) {
+    val viaRelay: Boolean get() = relayHostId != null
+    val canOperate: Boolean get() = scope == "operate"
+}
+
+/** 令牌和中转密钥单独加密存放，不进 [Host] */
+data class HostSecrets(val token: String, val relayKey: String?)
+
+@Serializable
+data class ChatSummary(
+    val id: String,
+    val title: String,
+    val updatedAt: Long = 0,
+    val preview: String? = null,
+    val project: String? = null,
+    val running: Boolean = false,
+)
+
+@Serializable
+data class ChatMessage(
+    val id: String,
+    val role: String,
+    val text: String = "",
+    val tools: List<String> = emptyList(),
+    val status: String? = null,
+    val outcome: String? = null,
+) {
+    val isUser: Boolean get() = role == "user"
+}
+
+@Serializable
+data class QuestionOption(val label: String, val description: String = "")
+
+@Serializable
+data class AgentQuestion(
+    val header: String = "",
+    val question: String,
+    val multiSelect: Boolean = false,
+    val options: List<QuestionOption> = emptyList(),
+)
+
+/** 推送过来的一条运行信号（桌面端 runObserver 的信号加上对话 id） */
+@Serializable
+data class RunEvent(
+    val type: String,
+    val chatId: String? = null,
+    val sessionId: String? = null,
+    val text: String? = null,
+    val toolName: String? = null,
+    val toolCallId: String? = null,
+    val risk: String? = null,
+    val allowAlways: Boolean = false,
+    val questions: List<AgentQuestion> = emptyList(),
+    val message: String? = null,
+    val status: String? = null,
+    val scope: String? = null,
+)
+
+@Serializable
+data class ChatsResponse(val chats: List<ChatSummary> = emptyList())
+
+@Serializable
+data class ChatDetailResponse(
+    val messages: List<ChatMessage> = emptyList(),
+    val pending: List<RunEvent> = emptyList(),
+)
+
+@Serializable
+data class PairResponse(
+    val token: String,
+    val scope: String,
+    val host: String? = null,
+    val protocol: Int = 1,
+    val product: Product? = null,
+)
+
+@Serializable
+data class Product(val id: String, val name: String, val version: String? = null)
+
+@Serializable
+data class NewChatResponse(val chatId: String? = null)
+
+@Serializable
+data class ErrorBody(val error: String? = null)
+
+/** 经中转加密通道里的一帧（两个方向共用） */
+@Serializable
+data class RelayFrame(
+    val kind: String,
+    val nonce: String? = null,
+    val seq: Long = 0,
+    val id: String? = null,
+    val method: String? = null,
+    val path: String? = null,
+    val headers: Map<String, String>? = null,
+    val body: String? = null,
+    val status: Int = 0,
+    val data: String? = null,
+    val code: Int = 0,
+)
+

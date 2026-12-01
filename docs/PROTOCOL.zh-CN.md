@@ -1,0 +1,264 @@
+# Rebox 协议 v1
+
+[English](PROTOCOL.md)
+
+Rebox 是桌面 AI Agent 应用（统称 box）的手机端。桌面应用只要实现了这份协议，就能和 Rebox
+配对、被 Rebox 远程操作：GDBox、UEBox 已经实现，你的应用也可以。
+
+三个角色：
+
+- **主机（Host）**：桌面应用，在本机端口上提供下面的接口。
+- **客户端（Client）**：Rebox，或任何按本协议实现的客户端。
+- **中转（Relay，可选）**：在局域网之外连主机用的 WebSocket 中转，只看得到密文。参考实现在
+  [`relay/`](../relay)。
+
+报文都是 JSON，文本 UTF-8。下面的路径如无特别说明，局域网下相对主机地址，经中转时放在中转通道里传（见第 6 节）。
+
+## 1. 版本
+
+协议版本是一个整数，现在是 `1`。主机在 `GET /rc/info` 和配对结果里报出来。
+
+- 加字段、加接口、加事件类型、加能力标记，**不**升版本。
+- 改变或去掉已有内容的含义，才升版本。
+- 两端都要忽略不认识的字段和事件类型。
+- 客户端遇到比自己支持的更高的版本，应拒绝配对，并提示用户更新 App。
+
+## 2. 配对链接
+
+主机给出配对链接（也可以显示成二维码）。链接里有一次性配对码，以及连到主机需要的全部信息。
+
+**局域网**
+
+```
+http://<地址>:<端口>/?code=<配对码>
+```
+
+**中转**
+
+```
+https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>
+```
+
+- 配对码：8 位，字符取自 `ABCDEFGHJKMNPQRSTUVWXYZ23456789`。10 分钟内有效，用一次就作废。
+- `hostId`：`[A-Za-z0-9_-]{22,64}`，主机自己生成，重启后不变。
+- 密钥：32 个随机字节，base64url 无填充。放在链接的 **`#` 后面**，浏览器不会把它发给中转。
+  它就是中转通道的端到端密钥（第 6 节）。
+
+两种链接用浏览器打开都应该能用（主机在 `/` 提供一个网页），没装 App 的人也能操作。Rebox 则直接解析链接。
+
+## 3. 主机接口
+
+### 3.1 查看信息（不要令牌）
+
+`GET /rc/info`
+
+```json
+{
+  "protocol": 1,
+  "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
+  "host": "DESKTOP-J8NONVK",
+  "features": ["newChat", "stop", "approvals", "questions"]
+}
+```
+
+- `product.id`：桌面应用稳定的小写标识；`product.name`：显示名。
+- `host`：电脑名，显示给用户看。
+- `features`：主机支持的可选能力（见 3.5），客户端按它隐藏不支持的操作。
+
+### 3.2 配对
+
+`POST /rc/pair`，请求体 `{ "code": "ABCD2345", "name": "Pixel 9" }`
+
+`200`：
+
+```json
+{ "token": "<设备令牌>", "scope": "operate", "protocol": 1, "product": { … }, "host": "…", "features": [ … ] }
+```
+
+- `name` 是设备名，主机在已配对设备里列出来。
+- `token` 是长期有效的设备令牌（参考实现是 32 个随机字节的 base64url）。主机只能存它的哈希。
+  30 天没用过的令牌应失效。
+- `scope` 为 `read`（只读）或 `operate`（可操作），由用户生成链接时选。
+- `401 { "error": "invalidCode" }`：配对码不对、过期或已用过。
+- `429 { "error": "locked" }`：这个地址失败次数太多，稍后再试。
+
+### 3.3 认证
+
+其余接口都要带 `Authorization: Bearer <令牌>`。
+
+| 状态码 | 响应体                        | 含义                               |
+| ------ | ----------------------------- | ---------------------------------- |
+| 401    | `{ "error": "unauthorized" }` | 令牌不认识或已吊销，客户端应重新配对 |
+| 403    | `{ "error": "readOnly" }`     | 设备是只读权限                     |
+| 429    | `{ "error": "locked" }`       | 这个地址失败次数太多               |
+
+`GET /rc/me` → `{ "name": "Pixel 9", "scope": "operate" }`
+
+### 3.4 读取
+
+`GET /rc/chats`
+
+```json
+{
+  "chats": [
+    {
+      "id": "c1",
+      "title": "给主角加二段跳",
+      "updatedAt": 1764590000000,
+      "preview": "已改好，第二跳高度 85%。",
+      "project": "Pixel Runner",
+      "running": false
+    }
+  ]
+}
+```
+
+按时间从新到旧。`preview`、`project` 可省略。`updatedAt` 是 Unix 毫秒。
+
+`GET /rc/chats/<id>`
+
+```json
+{
+  "messages": [
+    { "id": "u1", "role": "user", "text": "给主角加二段跳", "tools": [] },
+    { "id": "m1", "role": "assistant", "text": "已改好……", "tools": ["read_file", "edit_file"], "status": "done" }
+  ],
+  "pending": [ /* 还在等的审批、提问事件，格式见第 4 节 */ ]
+}
+```
+
+- `text` 是 Markdown。
+- `tools` 按调用顺序列出工具名。
+- `outcome`（可选）：`stopped` 或 `error`。
+- 对话不存在时 `404 { "error": "notFound" }`。
+
+### 3.5 操作（需要 `operate` 权限）
+
+| 请求                                                                   | 能力标记    |
+| ---------------------------------------------------------------------- | ----------- |
+| `POST /rc/chats` `{ "text" }` → `{ "ok": true, "chatId" }`               | `newChat`   |
+| `POST /rc/chats/<id>/send` `{ "text" }`                                 | （必备）    |
+| `POST /rc/chats/<id>/stop`                                              | `stop`      |
+| `POST /rc/chats/<id>/approval` `{ "toolCallId", "verdict" }`            | `approvals` |
+| `POST /rc/chats/<id>/question` `{ "toolCallId", "action", "answers"? }` | `questions` |
+
+- `verdict`：`approve`（批准）、`always`（本对话内都批准）、`reject`（拒绝）。
+- `action`：`accept`（附 `answers`：按顺序每个问题一个自由文本；多选题由客户端把选中的标签拼起来，
+  Rebox 用 `、`）、`decline`（让 Agent 自己定）、`cancel`（不再问）。
+- 成功：`200 { "ok": true }`。
+- 主机没办成：`409 { "ok": false, "error": "<代码>" }`。已知代码：`busy`（这条对话正在跑）、
+  `offline` / `noWindow` / `timeout`（桌面界面没响应）。不认识的代码按一般失败处理。
+- `400 { "error": "empty" | "badRequest" }`，`413 { "error": "tooLong" }`（文本超过 20000 字）。
+
+写操作应和桌面界面走同一条路，手机发的消息在桌面上看起来和在桌面上打的一样。
+
+## 4. 实时事件
+
+WebSocket 连 `GET /rc/events`。
+
+1. 客户端 10 秒内发出第一条消息 `{ "type": "auth", "token": "<令牌>" }`。
+2. 主机回 `{ "type": "ready", "scope": "operate" }`；令牌不对关闭码 `4003`，超时没认证 `4001`。
+3. 之后主机每条消息推一个 JSON 事件，都带 `type`、`chatId`、`sessionId`。
+
+| `type`             | 额外字段                                         | 含义                     |
+| ------------------ | ------------------------------------------------ | ------------------------ |
+| `started`          |                                                  | 开始一轮                 |
+| `text`             | `text`                                           | 助手正文增量，按顺序拼接 |
+| `tool`             | `toolName`                                       | 开始调用一个工具         |
+| `report`           | `status`（`running`/`done`/`blocked`）、`message` | Agent 用口语汇报进度     |
+| `approval`         | `toolCallId`、`toolName`、`risk`、`allowAlways`  | 等用户审批               |
+| `approval-settled` | `toolCallId`                                     | 那次审批有结果了或超时了 |
+| `question`         | `toolCallId`、`questions[]`                      | Agent 向用户提问         |
+| `question-settled` | `toolCallId`                                     | 那次提问答了或取消了     |
+| `done`             |                                                  | 这一轮完成               |
+| `stopped`          |                                                  | 这一轮被停止             |
+| `error`            | `message`                                        | 这一轮出错               |
+| `released`         |                                                  | 对话可以接新消息了       |
+
+`questions[]` 的每项：`{ "header", "question", "multiSelect", "options": [{ "label", "description" }] }`。
+
+收到 `done`、`stopped`、`error` 后，用 `GET /rc/chats/<id>` 重新拉一次拿最终消息。
+还在等的审批和提问也会在 `pending` 里返回，晚连上的客户端也看得到。
+
+## 5. 主机的安全要求
+
+- 远程访问**默认关闭**，由用户手动打开。
+- 配对码一次性、10 分钟过期。设备令牌只存哈希，可以逐台吊销，吊销时断开该设备的事件连接。
+- 按地址限制配对和认证的失败次数。
+- 新链接默认只读，可操作需要用户明确选择。
+- 只开放本文档里的接口，不开放文件系统，不允许直接调用工具。
+- 只开了中转时，只监听 `127.0.0.1`。
+
+## 6. 中转
+
+客户端连不到主机时走中转。两边都主动连中转，中转按 `hostId` 把两边对上，只转发它解不开的帧。
+
+### 6.1 主机 ↔ 中转
+
+主机连 `wss://<中转域名>/relay/host`，发：
+
+```json
+{ "t": "hello", "key": "<中转凭据>", "hostId": "<hostId>" }
+```
+
+中转校验 `key`（官方中转认 UEBox 的 Box Plan Key，自建中转用共享密钥），通过回 `{ "t": "ready" }`。关闭码：
+
+| 关闭码 | 含义                                   |
+| ------ | -------------------------------------- |
+| 4000   | hello 格式不对                         |
+| 4001   | 10 秒内没发 hello                      |
+| 4003   | 凭据不被接受                           |
+| 4009   | 这个 `hostId` 被别的凭据占着           |
+| 4010   | 同一 `hostId` 的新连接把它顶掉了       |
+| 4029   | 这个凭据下的主机太多                   |
+
+之后：
+
+- 中转 → 主机：客户端连上发 `{ "t": "open", "ch" }`，客户端每帧发 `{ "t": "data", "ch", "d" }`，
+  客户端断开发 `{ "t": "close", "ch" }`，有浏览器要网页时发 `{ "t": "page", "id" }`。
+- 主机 → 中转：`{ "t": "data", "ch", "d" }`、`{ "t": "close", "ch" }`、`{ "t": "page", "id", "html" }`。
+
+### 6.2 客户端 ↔ 中转
+
+- `GET /relay/h/<hostId>/` 返回主机的网页（中转经主机连接去要）。
+- WebSocket `/relay/c/<hostId>` 是一条通往主机的通道。主机不在线中转用 `4404` 关闭，主机的客户端太多用 `4029` 关闭。
+
+客户端通道上每条 WebSocket 消息都是一个加密帧。
+
+### 6.3 帧
+
+```
+帧 = base64url( iv[12] ‖ 密文 ‖ tag[16] )
+```
+
+AES-256-GCM。密钥是配对链接里 32 字节的 `k`，每帧随机 12 字节 IV，附加认证数据（AAD）是
+`hostId` 的 UTF-8 字节。解不开的帧直接丢弃，不回应。
+
+明文是带 `kind` 的 JSON：
+
+| 方向          | `kind`     | 字段                                                    |
+| ------------- | ---------- | ------------------------------------------------------- |
+| 主机 → 客户端 | `hello`    | `nonce`                                                 |
+| 客户端 → 主机 | `req`      | `id`、`method`（`GET`/`POST`）、`path`、`headers`、`body`? |
+| 主机 → 客户端 | `res`      | `id`、`status`、`body`                                  |
+| 客户端 → 主机 | `ws-open`  |                                                         |
+| 客户端 → 主机 | `ws-send`  | `data`                                                  |
+| 主机 → 客户端 | `ws-msg`   | `data`                                                  |
+| 主机 → 客户端 | `ws-close` | `code`                                                  |
+
+- 通道一打开，主机先发带随机 `nonce` 的 `hello`。客户端在这条通道上的每一帧都要带同一个 `nonce`
+  和严格递增的 `seq`。nonce 不对或 `seq` 没增大的帧，主机丢弃，这样中转没法把别的通道录下的帧重放过来。
+  主机发出的帧也带自己递增的 `seq`。
+- `req` 是对主机接口的 HTTP 请求。只转发以 `/rc/` 开头的路径，请求头只透传 `authorization`。`body` 是原始 JSON 字符串。
+- `ws-open` 在主机上打开 `/rc/events`；`ws-send` / `ws-msg` 原样传它的消息（第一条就是 `auth`）；`ws-close` 报告它的关闭码。
+
+## 7. 实现一个主机
+
+满足以下几条就算符合协议：
+
+1. 在 `/rc/` 下实现第 3、4 节的接口和错误码。
+2. 在 `/rc/info` 和配对结果里报出 `protocol`、`product`、`host`。
+3. 满足第 5 节的安全要求。
+4. 如果支持中转，严格按第 6 节实现：帧格式、AAD、nonce 和 `seq` 检查、`/rc/` 路径过滤。
+
+GDBox 的源码（[ueboxai/gdbox](https://github.com/ueboxai/gdbox) 的 `src/main/remote/`）是一份完整的参考主机实现，上面每条规则都有测试。

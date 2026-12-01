@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 局域网直连走的是 http://<内网地址>:<端口>，地址事先不知道，只能放开明文。
+     经中转的连接是 https/wss，另有端到端加密。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

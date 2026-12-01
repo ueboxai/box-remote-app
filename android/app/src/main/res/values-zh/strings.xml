@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rebox</string>
+    <string name="back">返回</string>
+    <string name="settings">设置</string>
+    <string name="cancel">取消</string>
+
+    <string name="pair_title">连接电脑</string>
+    <string name="pair_from_clipboard">粘贴剪贴板里的链接</string>
+    <string name="pair_connect">连接</string>
+    <string name="pair_invalid_link">这不是配对链接</string>
+    <string name="pair_bad_code">配对码不对或已过期，请重新生成链接</string>
+    <string name="pair_update_app">这台电脑的版本较新，请先更新 Rebox</string>
+    <string name="pair_locked">尝试次数太多，一分钟后再试</string>
+    <string name="pair_unreachable">连不上电脑。检查是否在同一网络，以及远程控制是否已开启</string>
+
+    <string name="chats_title">对话</string>
+    <string name="chats_empty">还没有对话</string>
+    <string name="chat_new">新对话</string>
+    <string name="running">运行中</string>
+
+    <string name="link_online">已连接</string>
+    <string name="link_connecting">连接中</string>
+    <string name="link_offline">已断开</string>
+    <string name="link_unauthorized">未授权</string>
+    <string name="link_unauthorized_hint">这台设备已在电脑上被移除，请重新配对</string>
+
+    <string name="composer_hint">输入消息</string>
+    <string name="copy">复制</string>
+    <string name="scroll_latest">回到最新</string>
+    <string name="send">发送</string>
+    <string name="stop">停止</string>
+    <string name="read_only">这台设备只能查看</string>
+    <string name="live_thinking">思考中</string>
+    <string name="live_tool">正在运行 %1$s</string>
+    <string name="outcome_stopped">已停止</string>
+    <string name="outcome_error">出错</string>
+
+    <string name="approve">批准</string>
+    <string name="approve_always">本次对话都批准</string>
+    <string name="reject">拒绝</string>
+    <string name="submit">提交</string>
+    <string name="skip">跳过</string>
+
+    <string name="err_busy">还在运行，等它跑完或先停止</string>
+    <string name="err_offline">连不上电脑</string>
+    <string name="err_generic">操作失败</string>
+
+    <string name="settings_hosts">电脑</string>
+    <string name="settings_add_host">添加电脑</string>
+    <string name="settings_alerts">通知</string>
+    <string name="settings_background_alerts">后台通知</string>
+    <string name="host_lan">局域网</string>
+    <string name="host_relay">中转</string>
+    <string name="scope_read">只读</string>
+    <string name="scope_operate">可操作</string>
+    <string name="forget">移除</string>
+    <string name="forget_title">移除 %1$s？</string>
+
+    <string name="channel_action">审批与提问</string>
+    <string name="channel_done">任务完成</string>
+    <string name="channel_live">后台连接</string>
+    <string name="live_title">已连接 %1$s</string>
+    <string name="notify_approval">需要审批</string>
+    <string name="notify_question">需要回答</string>
+    <string name="notify_done">已完成</string>
+    <string name="notify_failed">出错了</string>
+
+    <string name="time_now">刚刚</string>
+    <string name="time_minutes">%1$d 分钟前</string>
+    <string name="time_hours">%1$d 小时前</string>
+    <string name="time_days">%1$d 天前</string>
+</resources>

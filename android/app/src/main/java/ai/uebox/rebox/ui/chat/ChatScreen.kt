@@ -1,0 +1,601 @@
+package ai.uebox.rebox.ui.chat
+
+import ai.uebox.rebox.ReboxApp
+import ai.uebox.rebox.R
+import ai.uebox.rebox.core.ChatState
+import ai.uebox.rebox.core.LinkState
+import ai.uebox.rebox.data.ChatMessage
+import ai.uebox.rebox.data.RunEvent
+import ai.uebox.rebox.ui.components.BrandMark
+import ai.uebox.rebox.ui.components.ButtonKind
+import ai.uebox.rebox.ui.components.RbButton
+import ai.uebox.rebox.ui.components.RbIcons
+import ai.uebox.rebox.ui.components.Hairline
+import ai.uebox.rebox.ui.components.IconAction
+import ai.uebox.rebox.ui.components.LinkBadge
+import ai.uebox.rebox.ui.components.Markdown
+import ai.uebox.rebox.ui.components.Pill
+import ai.uebox.rebox.ui.components.pressable
+import ai.uebox.rebox.ui.theme.Rb
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * 一条对话。`chatId` 为 null 时是新对话：发出第一句后换成真正的 id。
+ */
+@Composable
+fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit) {
+    val remote = ReboxApp.instance.remote
+    val colors = Rb.colors
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val host by remote.host.collectAsStateWithLifecycle()
+    val link by remote.link.collectAsStateWithLifecycle()
+    val empty = remember { MutableStateFlow(ChatState(loaded = true)) }
+    val state by (chatId?.let { remote.chat(it) } ?: empty).collectAsState()
+    val chats by remote.chats.collectAsStateWithLifecycle()
+    val title = chats.firstOrNull { it.id == chatId }?.title ?: stringResource(R.string.chat_new)
+    val canOperate = host?.canOperate == true
+    var draft by remember(chatId) { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+
+    val errBusy = stringResource(R.string.err_busy)
+    val errOffline = stringResource(R.string.err_offline)
+    val errGeneric = stringResource(R.string.err_generic)
+    fun describe(code: String?): String? = when (code) {
+        null -> null
+        "busy" -> errBusy
+        "offline", "noWindow", "timeout" -> errOffline
+        else -> errGeneric
+    }
+
+    LaunchedEffect(chatId) { chatId?.let(remote::loadChat) }
+
+    // 有新内容就滚到底（列表是倒序的，0 就是最底下）
+    val itemCount = state.messages.size + state.pending.size + if (state.running) 1 else 0
+    LaunchedEffect(itemCount, state.liveText.length / 80) {
+        if (listState.firstVisibleItemIndex <= 2) listState.animateScrollToItem(0)
+    }
+    LaunchedEffect(toast) {
+        if (toast != null) {
+            kotlinx.coroutines.delay(2600)
+            toast = null
+        }
+    }
+
+    fun send() {
+        val text = draft.trim()
+        if (text.isEmpty() || sending) return
+        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+        sending = true
+        scope.launch {
+            if (chatId == null) {
+                remote.newChat(text)
+                    .onSuccess {
+                        draft = ""
+                        onCreated(it)
+                    }
+                    .onFailure { toast = errOffline }
+            } else {
+                val error = remote.send(chatId, text)
+                if (error == null) draft = "" else toast = describe(error)
+            }
+            sending = false
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(colors.page)
+            .imePadding(),
+    ) {
+        // 顶栏
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconAction(RbIcons.Back, stringResource(R.string.back), onBack)
+            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // 连得好好的就不占地方，只在断开、重连、失效时出来
+                AnimatedVisibility(
+                    visible = link != LinkState.Online && link != LinkState.Idle,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) { LinkBadge(link) }
+            }
+        }
+        // 内容滚到顶栏底下时出一条细线
+        val scrolledUnder by remember { derivedStateOf { listState.canScrollForward } }
+        val lineAlpha by animateFloatAsState(if (scrolledUnder) 1f else 0f, label = "topLine")
+        Hairline(
+            Modifier
+                .fillMaxWidth()
+                .alpha(lineAlpha),
+        )
+
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                state = listState,
+                reverseLayout = true,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.Bottom),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                // 倒序：先放最底下的
+                items(state.pending.reversed(), key = { "p-" + it.toolCallId }) { pending ->
+                    Box(Modifier.animateItem()) {
+                        if (pending.type == "approval") {
+                            ApprovalCard(pending, canOperate) { verdict ->
+                                scope.launch {
+                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    describe(remote.approve(chatId ?: return@launch, pending.toolCallId.orEmpty(), verdict))
+                                        ?.let { toast = it }
+                                }
+                            }
+                        } else {
+                            QuestionCard(pending, canOperate) { action, answers ->
+                                scope.launch {
+                                    describe(remote.answer(chatId ?: return@launch, pending.toolCallId.orEmpty(), action, answers))
+                                        ?.let { toast = it }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.running) {
+                    item(key = "live") {
+                        LiveBlock(state.liveText, state.liveTools, Modifier.animateItem())
+                    }
+                }
+                items(state.messages.reversed(), key = { it.id }) { message ->
+                    MessageItem(message, Modifier.animateItem())
+                }
+                if (chatId == null && state.messages.isEmpty()) {
+                    item(key = "blank") {
+                        Box(Modifier.fillParentMaxSize(), Alignment.Center) {
+                            BrandMark(44.dp, Modifier.alpha(0.12f))
+                        }
+                    }
+                }
+                if (!state.loaded) {
+                    item { Box(Modifier.fillMaxWidth().padding(48.dp), Alignment.Center) { BrandMark(28.dp, breathe = true) } }
+                }
+            }
+
+            // 往上翻了就给一个回到最新的按钮
+            val awayFromLatest by remember {
+                derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 600 }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = awayFromLatest,
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .shadow(8.dp, CircleShape, ambientColor = colors.text.copy(alpha = 0.15f))
+                        .clip(CircleShape)
+                        .background(colors.surface)
+                        .border(1.dp, colors.border, CircleShape)
+                        .pressable { scope.launch { listState.animateScrollToItem(0) } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(RbIcons.ArrowDown, stringResource(R.string.scroll_latest), Modifier.size(18.dp), tint = colors.text)
+                }
+            }
+
+            // 轻提示
+            androidx.compose.animation.AnimatedVisibility(
+                visible = toast != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+            ) {
+                Text(
+                    toast.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onInverse,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.inverse)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+        }
+
+        if (canOperate) {
+            Composer(
+                value = draft,
+                onValueChange = { draft = it },
+                running = state.running && chatId != null,
+                sending = sending,
+                onSend = ::send,
+                autoFocus = chatId == null,
+                onStop = {
+                    scope.launch {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        describe(remote.stop(chatId ?: return@launch))?.let { toast = it }
+                    }
+                },
+            )
+        } else {
+            Text(
+                stringResource(R.string.read_only),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageItem(message: ChatMessage, modifier: Modifier = Modifier) {
+    val colors = Rb.colors
+    if (message.isUser) {
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Text(
+                message.text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.text,
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                    .background(colors.raised)
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+            )
+        }
+    } else {
+        Column(modifier.fillMaxWidth()) {
+            ToolRow(message.tools)
+            if (message.text.isNotBlank()) Markdown(message.text)
+            when (message.outcome) {
+                "stopped" -> Pill(stringResource(R.string.outcome_stopped))
+                "error" -> Pill(stringResource(R.string.outcome_error), tint = colors.danger, background = colors.dangerTint)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ToolRow(tools: List<String>) {
+    if (tools.isEmpty()) return
+    // 同名工具连着调多次时合并成「名字 ×3」
+    val grouped = remember(tools) {
+        tools.fold(mutableListOf<Pair<String, Int>>()) { acc, name ->
+            if (acc.lastOrNull()?.first == name) acc[acc.lastIndex] = name to acc.last().second + 1 else acc += name to 1
+            acc
+        }
+    }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(bottom = 10.dp),
+    ) {
+        grouped.forEach { (name, count) -> Pill(if (count > 1) "$name ×$count" else name, RbIcons.Tool) }
+    }
+}
+
+@Composable
+private fun LiveBlock(text: String, tools: List<String>, modifier: Modifier = Modifier) {
+    val colors = Rb.colors
+    val caret = rememberInfiniteTransition(label = "caret").animateFloat(
+        initialValue = 1f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(530, easing = LinearEasing), RepeatMode.Reverse),
+        label = "caretAlpha",
+    )
+    Column(modifier.fillMaxWidth()) {
+        ToolRow(tools)
+        if (text.isBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BrandMark(16.dp, breathe = true)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    tools.lastOrNull()?.let { stringResource(R.string.live_tool, it) } ?: stringResource(R.string.live_thinking),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted,
+                )
+            }
+        } else {
+            Markdown(text, caretAlpha = caret.value)
+        }
+    }
+}
+
+@Composable
+private fun ApprovalCard(event: RunEvent, canOperate: Boolean, onVerdict: (String) -> Unit) {
+    val colors = Rb.colors
+    var busy by remember { mutableStateOf(false) }
+    // 最后一行是无底色按钮时，按钮自带的留白已经够了
+    CardFrame(accent = colors.warning, bottom = if (canOperate && event.allowAlways) 4.dp else 18.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Pill(stringResource(R.string.notify_approval), tint = colors.warning, background = colors.warningTint)
+            if (!event.risk.isNullOrBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Pill(event.risk)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(event.toolName.orEmpty(), style = MaterialTheme.typography.titleMedium, color = colors.text)
+        if (canOperate) {
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RbButton(
+                    stringResource(R.string.approve),
+                    onClick = { busy = true; onVerdict("approve") },
+                    icon = RbIcons.Check,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                )
+                RbButton(
+                    stringResource(R.string.reject),
+                    onClick = { busy = true; onVerdict("reject") },
+                    kind = ButtonKind.Danger,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (event.allowAlways) {
+                RbButton(
+                    stringResource(R.string.approve_always),
+                    onClick = { busy = true; onVerdict("always") },
+                    kind = ButtonKind.Ghost,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuestionCard(event: RunEvent, canOperate: Boolean, onAnswer: (String, List<String>?) -> Unit) {
+    val colors = Rb.colors
+    val picked = remember(event.toolCallId) { event.questions.map { mutableStateListOf<String>() } }
+    var busy by remember { mutableStateOf(false) }
+    CardFrame(accent = colors.text) {
+        Pill(stringResource(R.string.notify_question))
+        event.questions.forEachIndexed { index, question ->
+            Spacer(Modifier.height(14.dp))
+            Text(question.question, style = MaterialTheme.typography.titleMedium, color = colors.text)
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                question.options.forEach { option ->
+                    val selected = option.label in picked[index]
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) colors.inverse else colors.raised)
+                            .border(1.dp, if (selected) colors.inverse else colors.border, RoundedCornerShape(12.dp))
+                            .pressable(enabled = canOperate && !busy) {
+                                val list = picked[index]
+                                if (question.multiSelect) {
+                                    if (selected) list.remove(option.label) else list.add(option.label)
+                                } else {
+                                    list.clear()
+                                    if (!selected) list.add(option.label)
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            option.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) colors.onInverse else colors.text,
+                        )
+                        if (option.description.isNotBlank()) {
+                            Text(
+                                option.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (selected) colors.onInverse.copy(alpha = 0.7f) else colors.textMuted,
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (canOperate) {
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RbButton(
+                    stringResource(R.string.submit),
+                    onClick = {
+                        busy = true
+                        onAnswer("accept", picked.map { it.joinToString("、") })
+                    },
+                    enabled = !busy && picked.any { it.isNotEmpty() },
+                    modifier = Modifier.weight(1f),
+                )
+                RbButton(
+                    stringResource(R.string.skip),
+                    onClick = {
+                        busy = true
+                        onAnswer("decline", null)
+                    },
+                    kind = ButtonKind.Secondary,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardFrame(accent: androidx.compose.ui.graphics.Color, bottom: Dp = 18.dp, content: @Composable () -> Unit) {
+    val colors = Rb.colors
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface)
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
+            .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = bottom),
+    ) { content() }
+}
+
+@Composable
+private fun Composer(
+    value: String,
+    onValueChange: (String) -> Unit,
+    running: Boolean,
+    sending: Boolean,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    autoFocus: Boolean = false,
+) {
+    val colors = Rb.colors
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) { if (autoFocus) focus.requestFocus() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(26.dp))
+            .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+            cursorBrush = SolidColor(colors.text),
+            maxLines = 6,
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focus)
+                .heightIn(min = 44.dp)
+                .padding(vertical = 10.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty()) {
+                        Text(stringResource(R.string.composer_hint), style = MaterialTheme.typography.bodyLarge, color = colors.textMuted)
+                    }
+                    inner()
+                }
+            },
+        )
+        val showStop = running && value.isBlank()
+        AnimatedContent(
+            targetState = showStop,
+            transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
+            label = "sendStop",
+        ) { stop ->
+            val enabled = stop || (value.isNotBlank() && !sending)
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(if (stop) colors.dangerTint else if (enabled) colors.inverse else colors.raised)
+                    .pressable(enabled = enabled, onClick = if (stop) onStop else onSend),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (stop) RbIcons.Stop else RbIcons.Send,
+                    stringResource(if (stop) R.string.stop else R.string.send),
+                    Modifier.size(20.dp),
+                    tint = if (stop) colors.danger else if (enabled) colors.onInverse else colors.textMuted,
+                )
+            }
+        }
+    }
+}

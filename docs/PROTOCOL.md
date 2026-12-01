@@ -1,0 +1,286 @@
+# Rebox Protocol v1
+
+[中文](PROTOCOL.zh-CN.md)
+
+Rebox is a phone client for desktop AI agent apps ("boxes"). Any desktop app that implements
+this protocol can be paired with and controlled from Rebox: GDBox and UEBox do, and so can yours.
+
+There are three roles:
+
+- **Host** — the desktop app. It serves the API below on a local port.
+- **Client** — Rebox, or any other client that speaks this protocol.
+- **Relay** (optional) — a WebSocket relay for reaching a host outside the LAN. It only sees
+  ciphertext. A reference implementation lives in [`relay/`](../relay).
+
+All payloads are JSON. Text is UTF-8. Unless stated otherwise, every path below is relative to
+the host's base URL (LAN) or is carried inside a relay channel (relay).
+
+## 1. Versioning
+
+The protocol version is an integer, currently `1`. A host reports it in `GET /rc/info` and in
+the pairing response.
+
+- Adding a field, an endpoint, an event type or a feature flag does **not** change the version.
+- Changing or removing the meaning of anything that exists does.
+- Clients and hosts must ignore fields and event types they don't know.
+- A client that sees a version higher than it supports should refuse to pair and ask the user to
+  update the app.
+
+## 2. Pairing links
+
+The host shows a pairing link (and may show it as a QR code). A link carries a one-time pairing
+code and everything needed to reach the host.
+
+**LAN**
+
+```
+http://<address>:<port>/?code=<CODE>
+```
+
+**Relay**
+
+```
+https://<relay-origin>/relay/h/<hostId>/#k=<key>&code=<CODE>
+```
+
+- `CODE` — 8 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Valid for 10 minutes, single use.
+- `hostId` — `[A-Za-z0-9_-]{22,64}`, chosen by the host and stable across restarts.
+- `key` — 32 random bytes, base64url without padding. It is in the URL **fragment**, so browsers
+  never send it to the relay. It is the end-to-end key for the relay channel (section 6).
+
+Opening either link in a browser should give a usable web page (the host serves one at `/`), so
+users without the app can still get in. Rebox parses the link instead.
+
+## 3. Host API
+
+### 3.1 Discovery (no auth)
+
+`GET /rc/info`
+
+```json
+{
+  "protocol": 1,
+  "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
+  "host": "DESKTOP-J8NONVK",
+  "features": ["newChat", "stop", "approvals", "questions"]
+}
+```
+
+- `product.id` — stable lowercase id of the desktop app. `product.name` — display name.
+- `host` — the computer's name, shown to the user.
+- `features` — optional capabilities this host supports (see 3.5). Clients hide what's missing.
+
+### 3.2 Pairing
+
+`POST /rc/pair` with `{ "code": "ABCD2345", "name": "Pixel 9" }`
+
+`200`:
+
+```json
+{ "token": "<device token>", "scope": "operate", "protocol": 1, "product": { … }, "host": "…", "features": [ … ] }
+```
+
+- `name` is the device name the host lists under paired devices.
+- `token` is a long-lived device token (the reference host uses 32 random bytes, base64url). Hosts
+  must store only a hash of it. Tokens unused for 30 days should expire.
+- `scope` is `read` or `operate`, chosen by the user when creating the link.
+- `401 { "error": "invalidCode" }` — wrong, expired or already used code.
+- `429 { "error": "locked" }` — too many failures from this address; try again later.
+
+### 3.3 Authentication
+
+Every other endpoint needs `Authorization: Bearer <token>`.
+
+| Status | Body                         | Meaning                                         |
+| ------ | ---------------------------- | ----------------------------------------------- |
+| 401    | `{ "error": "unauthorized" }` | Token unknown or revoked. The client should re-pair. |
+| 403    | `{ "error": "readOnly" }`     | The device has `read` scope.                    |
+| 429    | `{ "error": "locked" }`       | Too many failures from this address.            |
+
+`GET /rc/me` → `{ "name": "Pixel 9", "scope": "operate" }`
+
+### 3.4 Reading
+
+`GET /rc/chats`
+
+```json
+{
+  "chats": [
+    {
+      "id": "c1",
+      "title": "Add a double jump",
+      "updatedAt": 1764590000000,
+      "preview": "Done. Second jump is 85% height.",
+      "project": "Pixel Runner",
+      "running": false
+    }
+  ]
+}
+```
+
+Sorted newest first. `preview` and `project` are optional. `updatedAt` is Unix milliseconds.
+
+`GET /rc/chats/<id>`
+
+```json
+{
+  "messages": [
+    { "id": "u1", "role": "user", "text": "Add a double jump", "tools": [] },
+    { "id": "m1", "role": "assistant", "text": "Done …", "tools": ["read_file", "edit_file"], "status": "done" }
+  ],
+  "pending": [ /* approval / question events still waiting, see section 4 */ ]
+}
+```
+
+- `text` is Markdown.
+- `tools` lists tool names in call order.
+- `outcome` (optional): `stopped` or `error`.
+- `404 { "error": "notFound" }` if the chat doesn't exist.
+
+### 3.5 Acting (`operate` scope)
+
+| Request                                                          | Feature     |
+| ---------------------------------------------------------------- | ----------- |
+| `POST /rc/chats` `{ "text" }` → `{ "ok": true, "chatId" }`         | `newChat`   |
+| `POST /rc/chats/<id>/send` `{ "text" }`                           | (always)    |
+| `POST /rc/chats/<id>/stop`                                        | `stop`      |
+| `POST /rc/chats/<id>/approval` `{ "toolCallId", "verdict" }`      | `approvals` |
+| `POST /rc/chats/<id>/question` `{ "toolCallId", "action", "answers"? }` | `questions` |
+
+- `verdict`: `approve`, `always` (approve for the rest of this chat) or `reject`.
+- `action`: `accept` (with `answers`: one free-text string per question, in order; for a
+  multi-select question the client joins the chosen labels, Rebox uses `、`), `decline` (let the
+  agent decide) or `cancel` (stop asking).
+- Success: `200 { "ok": true }`.
+- The host couldn't do it: `409 { "ok": false, "error": "<code>" }`. Known codes: `busy` (the chat
+  is already running), `offline` / `noWindow` / `timeout` (the desktop UI didn't respond). Treat
+  unknown codes as a generic failure.
+- `400 { "error": "empty" | "badRequest" }`, `413 { "error": "tooLong" }` (text over 20 000 chars).
+
+Writes should go through the same path as the desktop UI, so what the phone sends shows up on
+the desktop as if typed there.
+
+## 4. Live events
+
+`GET /rc/events` as a WebSocket.
+
+1. The client's first message must be `{ "type": "auth", "token": "<token>" }` within 10 seconds.
+2. The host replies `{ "type": "ready", "scope": "operate" }`, or closes with `4003` (bad token) or
+   `4001` (no auth in time).
+3. After that the host pushes one JSON event per message. Every event has `type`, `chatId` and
+   `sessionId`.
+
+| `type`             | Extra fields                                     | Meaning                                  |
+| ------------------ | ------------------------------------------------ | ---------------------------------------- |
+| `started`          |                                                  | A run started                            |
+| `text`             | `text`                                           | Assistant text delta; append in order    |
+| `tool`             | `toolName`                                       | A tool call started                      |
+| `report`           | `status` (`running`/`done`/`blocked`), `message` | The agent reported progress in words     |
+| `approval`         | `toolCallId`, `toolName`, `risk`, `allowAlways`  | Waiting for the user to approve          |
+| `approval-settled` | `toolCallId`                                     | That approval was answered or timed out  |
+| `question`         | `toolCallId`, `questions[]`                      | The agent asked the user something       |
+| `question-settled` | `toolCallId`                                     | That question was answered or cancelled  |
+| `done`             |                                                  | The run finished                         |
+| `stopped`          |                                                  | The run was stopped                      |
+| `error`            | `message`                                        | The run failed                           |
+| `released`         |                                                  | The chat can take a new message          |
+
+`questions[]` items: `{ "header", "question", "multiSelect", "options": [{ "label", "description" }] }`.
+
+After `done`, `stopped` or `error`, reload the chat with `GET /rc/chats/<id>` to get the final
+messages. Approvals and questions still waiting are also returned in `pending`, so a client that
+connects late sees them.
+
+## 5. Security requirements for hosts
+
+- Remote access is **off by default**. Turning it on is a user action.
+- Pairing codes are single-use and expire after 10 minutes. Device tokens are stored hashed, can
+  be revoked one by one, and revoking closes that device's live event socket.
+- Throttle failed pairing and auth attempts per address.
+- Default new links to `read` scope; `operate` is an explicit choice.
+- Expose only the endpoints in this document. No file system access, no direct tool calls.
+- If only the relay is enabled, bind to `127.0.0.1`.
+
+## 6. Relay transport
+
+Use the relay when the client can't reach the host directly. Both sides connect out to the relay;
+the relay pairs them by `hostId` and forwards frames it cannot read.
+
+### 6.1 Host ↔ relay
+
+The host opens `wss://<relay-origin>/relay/host` and sends:
+
+```json
+{ "t": "hello", "key": "<relay credential>", "hostId": "<hostId>" }
+```
+
+The relay checks `key` (the official relay accepts a UEBox Box Plan key; a self-hosted relay uses
+a shared secret) and replies `{ "t": "ready" }`. Close codes:
+
+| Code | Meaning                                                     |
+| ---- | ----------------------------------------------------------- |
+| 4000 | Malformed hello                                             |
+| 4001 | No hello within 10 seconds                                  |
+| 4003 | Credential rejected                                         |
+| 4009 | `hostId` is held by another credential                      |
+| 4010 | Replaced by a newer connection with the same `hostId`        |
+| 4029 | Too many hosts for this credential                          |
+
+Then:
+
+- Relay → host: `{ "t": "open", "ch" }` when a client connects, `{ "t": "data", "ch", "d" }` for
+  each client frame, `{ "t": "close", "ch" }` when it leaves, `{ "t": "page", "id" }` when a browser
+  asks for the web page.
+- Host → relay: `{ "t": "data", "ch", "d" }`, `{ "t": "close", "ch" }`, `{ "t": "page", "id", "html" }`.
+
+### 6.2 Client ↔ relay
+
+- `GET /relay/h/<hostId>/` returns the host's web page (requested from the host over its socket).
+- WebSocket `/relay/c/<hostId>` is a channel to the host. The relay closes it with `4404` if the
+  host is offline and `4029` if the host already has too many clients.
+
+Every WebSocket message on a client channel is one encrypted frame.
+
+### 6.3 Frames
+
+```
+frame = base64url( iv[12] || ciphertext || tag[16] )
+```
+
+AES-256-GCM. The key is the 32-byte `key` from the pairing link, the IV is 12 random bytes per
+frame, and the additional authenticated data is the UTF-8 bytes of `hostId`. A frame that fails
+to decrypt is dropped silently.
+
+The plaintext is a JSON object with a `kind`:
+
+| Direction        | `kind`     | Fields                                           |
+| ---------------- | ---------- | ------------------------------------------------ |
+| host → client    | `hello`    | `nonce`                                          |
+| client → host    | `req`      | `id`, `method` (`GET`/`POST`), `path`, `headers`, `body`? |
+| host → client    | `res`      | `id`, `status`, `body`                           |
+| client → host    | `ws-open`  |                                                  |
+| client → host    | `ws-send`  | `data`                                           |
+| host → client    | `ws-msg`   | `data`                                           |
+| host → client    | `ws-close` | `code`                                           |
+
+- When a channel opens, the host sends `hello` with a random `nonce`. Every client frame on that
+  channel must carry the same `nonce` and a `seq` that increases by at least one. The host drops
+  frames with a wrong nonce or a non-increasing `seq`, so the relay can't replay frames from
+  another channel. Host frames carry their own increasing `seq`.
+- `req` is an HTTP request to the host API. Only paths starting with `/rc/` are forwarded, and
+  only the `authorization` header is passed through. `body` is the raw JSON string.
+- `ws-open` opens `/rc/events` on the host; `ws-send` / `ws-msg` carry its messages unchanged
+  (starting with the `auth` message); `ws-close` reports its close code.
+
+## 7. Implementing a host
+
+A host is conformant when it:
+
+1. Serves sections 3 and 4 under `/rc/`, with the error codes listed.
+2. Reports `protocol`, `product` and `host` in `/rc/info` and in the pairing response.
+3. Meets the security requirements in section 5.
+4. If it supports the relay, implements section 6 exactly: frame format, AAD, nonce and `seq`
+   checks, and the `/rc/` path filter.
+
+The GDBox source (`src/main/remote/` in [ueboxai/gdbox](https://github.com/ueboxai/gdbox)) is a
+complete reference host, including tests for every rule above.

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rebox</string>
+    <string name="back">Back</string>
+    <string name="settings">Settings</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="pair_title">Connect a computer</string>
+    <string name="pair_from_clipboard">Paste link from clipboard</string>
+    <string name="pair_connect">Connect</string>
+    <string name="pair_invalid_link">This is not a pairing link</string>
+    <string name="pair_bad_code">Pairing code is wrong or expired. Create a new link</string>
+    <string name="pair_update_app">This computer needs a newer Rebox. Update the app first</string>
+    <string name="pair_locked">Too many attempts. Try again in a minute</string>
+    <string name="pair_unreachable">Can\'t reach the computer. Check that it\'s on the same network and remote access is on</string>
+
+    <string name="chats_title">Chats</string>
+    <string name="chats_empty">No chats yet</string>
+    <string name="chat_new">New chat</string>
+    <string name="running">Running</string>
+
+    <string name="link_online">Connected</string>
+    <string name="link_connecting">Connecting</string>
+    <string name="link_offline">Disconnected</string>
+    <string name="link_unauthorized">Not authorized</string>
+    <string name="link_unauthorized_hint">This device was removed on the computer. Pair again</string>
+
+    <string name="composer_hint">Message</string>
+    <string name="copy">Copy</string>
+    <string name="scroll_latest">Jump to latest</string>
+    <string name="send">Send</string>
+    <string name="stop">Stop</string>
+    <string name="read_only">This device is view-only</string>
+    <string name="live_thinking">Thinking</string>
+    <string name="live_tool">Running %1$s</string>
+    <string name="outcome_stopped">Stopped</string>
+    <string name="outcome_error">Failed</string>
+
+    <string name="approve">Approve</string>
+    <string name="approve_always">Approve for this chat</string>
+    <string name="reject">Reject</string>
+    <string name="submit">Submit</string>
+    <string name="skip">Skip</string>
+
+    <string name="err_busy">Still running. Wait for it to finish or stop it</string>
+    <string name="err_offline">Can\'t reach the computer</string>
+    <string name="err_generic">Action failed</string>
+
+    <string name="settings_hosts">Computers</string>
+    <string name="settings_add_host">Add computer</string>
+    <string name="settings_alerts">Notifications</string>
+    <string name="settings_background_alerts">Notify in background</string>
+    <string name="host_lan">Local network</string>
+    <string name="host_relay">Relay</string>
+    <string name="scope_read">View only</string>
+    <string name="scope_operate">Full control</string>
+    <string name="forget">Remove</string>
+    <string name="forget_title">Remove %1$s?</string>
+
+    <string name="channel_action">Approvals and questions</string>
+    <string name="channel_done">Finished tasks</string>
+    <string name="channel_live">Background connection</string>
+    <string name="live_title">Connected to %1$s</string>
+    <string name="notify_approval">Approval needed</string>
+    <string name="notify_question">Question</string>
+    <string name="notify_done">Finished</string>
+    <string name="notify_failed">Failed</string>
+
+    <string name="time_now">Just now</string>
+    <string name="time_minutes">%1$d min ago</string>
+    <string name="time_hours">%1$d h ago</string>
+    <string name="time_days">%1$d d ago</string>
+</resources>
