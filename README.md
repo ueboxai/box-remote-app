@@ -1,46 +1,100 @@
-# Rebox
+<p align="center">
+  <img src="docs/images/icon.png" width="96" alt="Rebox">
+</p>
 
-[中文](README.zh-CN.md)
+<h1 align="center">Rebox</h1>
+
+<p align="center">
+  Your desktop AI agent, on your phone.
+  <br>
+  <a href="https://github.com/ueboxai/box-remote-app/actions/workflows/ci.yml"><img src="https://github.com/ueboxai/box-remote-app/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT"></a>
+  <a href="docs/PROTOCOL.md"><img src="https://img.shields.io/badge/protocol-v1-black" alt="Protocol v1"></a>
+</p>
+
+<p align="center">English · <a href="README.zh-CN.md">中文</a></p>
 
 Rebox is the phone app for desktop AI agent apps such as [GDBox](https://github.com/ueboxai/gdbox)
-and [UEBox](https://github.com/ueboxai/uebox). Pair it with your computer, then from your phone:
+and [UEBox](https://github.com/ueboxai/uebox). Pair it with your computer and keep working while
+you're away from the desk.
 
-- browse chats and read replies as they stream in;
-- send messages and start new chats;
-- approve tool calls and answer the agent's questions, including from a notification;
-- stop a run.
+<p align="center"><img src="docs/images/screenshots.png" alt="Chat list, chat, approval"></p>
 
-It connects over your local network, or through an end-to-end encrypted relay when you're away.
-Any desktop app that implements the [Rebox protocol](docs/PROTOCOL.md) works with it.
+## Features
+
+- **Chats** — browse every chat on your computer, see which ones are running, read replies as they stream in.
+- **Send** — reply, start a new chat, or stop a run.
+- **Approve** — tool calls that need your OK show up as a card, and as a notification you can approve from directly.
+- **Answer** — when the agent asks you something, pick an option or let it decide.
+- **Anywhere** — connect directly on your LAN, or through an end-to-end encrypted relay when you're out.
+- **Several computers** — pair more than one and switch between them. Each shows the product it runs.
+- **No Google services needed** — background alerts use a foreground service, so they work on phones without Google Play.
+
+## Platforms
+
+| Platform | Status                                          |
+| -------- | ----------------------------------------------- |
+| Android  | Available, Android 8.0+ ([`android/`](android)) |
+| iOS      | Planned ([`ios/`](ios))                         |
+
+## Desktop apps
+
+Rebox works with any desktop app that implements the [Rebox protocol](docs/PROTOCOL.md).
+
+| App                                        | Status                                                   |
+| ------------------------------------------ | -------------------------------------------------------- |
+| [GDBox](https://github.com/ueboxai/gdbox) | Implemented, not released yet                            |
+| [UEBox](https://github.com/ueboxai/uebox) | In progress                                              |
+| Yours                                      | [Implement the protocol](#make-your-app-work-with-rebox) |
+
+## Get started
+
+1. In the desktop app, open **Settings → Remote access**, turn it on and create a pairing link.
+   Choose read-only or full control.
+2. Open the link on your phone, paste it into Rebox, or share it to Rebox from another app.
+
+To connect from outside your network, turn on the relay on the same settings page. The official
+relay is included with UEBox Box Plan; you can also [run your own](relay/README.md).
+
+There's no store release yet. Every [CI run](https://github.com/ueboxai/box-remote-app/actions/workflows/ci.yml)
+uploads a debug APK, or you can build it yourself (below).
+
+## How it works
+
+```
+ Rebox (phone) ──── LAN: HTTP + WebSocket ───────────▶ Desktop app (host)
+       │                                                      ▲
+       └──── encrypted frames ──▶ Relay ──── encrypted ───────┘
+                                 (sees ciphertext only)
+```
+
+- The desktop app serves a small API under `/rc/` on a local port. Remote access stays off until the user turns it on.
+- A pairing link carries a one-time code (valid 10 minutes, single use). Pairing exchanges it for a device token, which the host stores hashed and can revoke.
+- Through the relay, every frame is encrypted with AES-256-GCM. The key is in the link's `#` fragment, so the relay never receives it. Each channel has a nonce and increasing sequence numbers, so frames can't be replayed.
+
+Details: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Make your app work with Rebox
+
+1. Implement the host API and event stream in [docs/PROTOCOL.md](docs/PROTOCOL.md) (sections 3–5).
+2. Report your product in `GET /rc/info`, e.g. `{ "id": "mybox", "name": "MyBox" }`. Rebox shows it next to the computer name.
+3. Optionally support the relay (section 6) and point it at the official relay or your own.
+
+The GDBox source ([`src/main/remote/`](https://github.com/ueboxai/gdbox/tree/main/src/main/remote))
+is a complete reference host, with tests for every rule in the protocol.
 
 ## Repository
 
-| Path                                 | What                                                    |
-| ------------------------------------ | ------------------------------------------------------- |
-| [`android/`](android)                | The Android app (Kotlin, Jetpack Compose)               |
-| [`relay/`](relay)                    | Reference relay server (Node.js)                        |
-| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | The protocol a desktop app implements to work with Rebox |
+| Path                                   | What                                  |
+| -------------------------------------- | ------------------------------------- |
+| [`android/`](android)                  | Android app — Kotlin, Jetpack Compose |
+| [`ios/`](ios)                          | iOS app — planned                     |
+| [`relay/`](relay)                      | Reference relay server — Node.js      |
+| [`docs/PROTOCOL.md`](docs/PROTOCOL.md) | The Rebox protocol                    |
 
-iOS is planned.
+## Build
 
-## Using it
-
-1. In your desktop app, turn on remote access and create a pairing link
-   (GDBox / UEBox: Settings → Remote access).
-2. Paste the link into Rebox, or share it to Rebox from another app.
-
-Background alerts keep a connection open with a foreground service, so they don't depend on
-Google Play services.
-
-## Making your app work with Rebox
-
-Implement [docs/PROTOCOL.md](docs/PROTOCOL.md) in your desktop app. The GDBox source
-(`src/main/remote/` in [ueboxai/gdbox](https://github.com/ueboxai/gdbox)) is a complete reference
-host with tests. Rebox shows each computer with the product name your app reports.
-
-## Building
-
-Android: JDK 17 and the Android SDK (platform 36).
+**Android** — JDK 17 and the Android SDK (platform 36):
 
 ```bash
 cd android
@@ -48,14 +102,25 @@ cd android
 ./gradlew :app:testDebugUnitTest
 ```
 
-Relay: Node.js 22. See [relay/README.md](relay/README.md).
+**Relay** — Node.js 22:
 
-## Security
+```bash
+cd relay
+npm ci && npm test
+```
 
-Traffic through the relay is encrypted end to end with AES-256-GCM. The key travels in the
-pairing link's fragment, so the relay never sees it. Device tokens are stored in the Android
-Keystore. To report a vulnerability, open a private security advisory on this repository.
+## Roadmap
+
+- iOS app
+- QR code pairing
+- Store releases (Google Play and Chinese Android stores)
+- Push notifications through the relay (needed for iOS)
+
+## Contributing
+
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Please report
+security issues privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © ueboxai

@@ -1,0 +1,35 @@
+name: Bug report / 报告问题
+description: Something doesn't work / 有地方不对
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 发生了什么
+      placeholder: Steps to reproduce, what you expected, what you saw / 复现步骤、预期、实际
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Rebox version / Rebox 版本
+      placeholder: 0.1.0 (Settings page / 设置页底部)
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version / 手机型号和安卓版本
+      placeholder: Pixel 9, Android 16
+  - type: input
+    id: host
+    attributes:
+      label: Desktop app and version / 桌面应用和版本
+      placeholder: GDBox 0.1.0
+  - type: dropdown
+    id: route
+    attributes:
+      label: Connection / 连接方式
+      options:
+        - LAN / 局域网
+        - Relay / 中转
