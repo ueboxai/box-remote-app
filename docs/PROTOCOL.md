@@ -396,7 +396,7 @@ subscribers `plan`; each tier has a cap on hosts, clients per host and traffic p
   its own API. The client can't set these: the host drops all client headers except `authorization`.
 - On `free`, the host may withhold costly features: it leaves them out of `/rc/info` `features`,
   adds `tier` and `upgradeUrl`, and answers their endpoints with `402 { "error": "planRequired" }`.
-  The official hosts withhold `mediaFull` and `upload`. Over the LAN nothing is withheld.
+  The official hosts withhold `mediaFull`, `upload` and `outputs`. Over the LAN nothing is withheld.
 - Clients should show a withheld feature as locked and open `upgradeUrl` in the browser, not hide it.
 
 ## 7. Implementing a host

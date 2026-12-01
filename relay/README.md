@@ -41,7 +41,7 @@ Every account the auth URL accepts gets the `free` tier; accounts whose field va
 Traffic counts both directions. When an account runs out, the relay closes its phones with code `4402`, sends the host
 `{"t":"quota"}` and turns new phones away until the next month. The `ready` frame carries `tier`, `used` and `limit`;
 `usage` frames update the last two. The host forwards each request with `x-rebox-route: relay` and `x-rebox-tier`, so
-the box can hold back costly features (full-size images, uploads) on the `free` tier; see the protocol, section 6.
+the box can hold back costly features (full-size images, uploads, output downloads) on the `free` tier; see the protocol, section 6.
 
 With Docker: `docker build -t rebox-relay .`, or see [docker-compose.example.yml](docker-compose.example.yml).
 
@@ -81,4 +81,4 @@ npm run typecheck
 档位：认得的账号都是 `free`（1 台主机、每台 2 部手机、每月 1 GB），订阅了的是 `plan`（3 台、10 部、50 GB），
 上限可用 `RELAY_LIMITS` 改，`RELAY_FREE=0` 只放行订阅。流量按账号按月记在 `RELAY_DATA_DIR/usage.json`。
 用完后手机被以 `4402` 断开、主机收到 `quota`，下个月恢复。主机转发请求时带 `x-rebox-route: relay` 和 `x-rebox-tier`，
-免费档的大图和传文件由桌面端拦下。
+免费档的大图、传文件和下载产出由桌面端拦下。

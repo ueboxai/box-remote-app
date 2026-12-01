@@ -327,7 +327,7 @@ AES-256-GCM。密钥是配对链接里 32 字节的 `k`，每帧随机 12 字节
 - 主机把请求转给自己的接口时加上 `x-rebox-route: relay` 和 `x-rebox-tier: <档位>`。客户端加不了这两个头：
   客户端的请求头除了 `authorization` 都会被主机丢掉。
 - 免费档时主机可以不给费流量的能力：从 `/rc/info` 的 `features` 里去掉，加上 `tier` 和 `upgradeUrl`，
-  对应接口回 `402 { "error": "planRequired" }`。官方主机不给 `mediaFull` 和 `upload`。局域网都给。
+  对应接口回 `402 { "error": "planRequired" }`。官方主机不给 `mediaFull`、`upload` 和 `outputs`。局域网都给。
 - 客户端把不给的能力显示成锁定，点了在浏览器打开 `upgradeUrl`，不要直接藏起来。
 
 ## 7. 实现一个主机
