@@ -4,20 +4,11 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
+First release.
+
 ### Android
-
-- Pick the model, thinking level and approval level per chat; full access asks for confirmation first.
-- New chats can start in a chosen project with a chosen model and approval level.
-- Images produced by tools show as thumbnails and open full screen with zoom.
-- Search, pin, rename, archive (swipe, with undo) and delete chats.
-- Sending while a run is in progress steers that run.
-- Scan a QR code to pair; one link carries every LAN address plus the relay, and the app picks the route.
-
-### Protocol v1 additions
-
-- `/rc/options`, chat settings, chat management, media and `steer`, each behind a feature flag (sections 3.4–3.7).
-
-### Android 0.1.0
 
 - Pair with a desktop app by link, over LAN or through the relay; pair several computers and switch between them.
 - Chat list with running state; chat view with Markdown, code blocks with copy, tool chips and live streaming.
@@ -26,11 +17,30 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 - Background alerts through a foreground service, without Google Play services.
 - Tokens and relay keys stored with the Android Keystore.
 - Light and dark themes.
+- Pick the model, thinking level and approval level per chat; full access asks for confirmation first.
+- New chats can start in a chosen project with a chosen model and approval level.
+- Images produced by tools show as thumbnails and open full screen with zoom.
+- Search, pin, rename, archive (swipe, with undo) and delete chats.
+- Sending while a run is in progress steers that run.
+- Scan a QR code to pair; one link carries every LAN address plus the relay, and the app picks the route.
+- Copy, regenerate and edit-and-resend messages; voice input.
+- Send photos, camera shots and files (up to 50 MB each).
+- Play generated music, open videos and 3D models; save images, music, video and models to the phone.
+- Insert goal mode, team mode and skills from the "+" panel; see context usage and compact from chat settings.
+- Goal progress and team activity at the top of a chat; see which files each turn changed and their diffs.
+- Reconnecting or reopening the app resumes a running turn without repeating or dropping text.
+- Relays are tried in parallel with the LAN and the fastest is used; the route is chosen again when the phone's network changes.
+- Finds the computer again after its LAN address changes; approvals and questions still waiting are re-sent after reconnecting.
+- The chat list shows why a computer is unreachable: no network, computer offline, relay data used up, or device limit reached.
 
-### Relay 0.1.0
+### Relay
 
 - End-to-end encrypted WebSocket relay; host credentials checked against an HTTP endpoint or a shared secret.
+- Plan tiers limit hosts, phones and monthly traffic; Dockerfile and compose example.
+- Peers that stop answering pings are dropped and free their slot; a malformed frame no longer stops the process.
 
 ### Protocol v1
 
 - First published version: [docs/PROTOCOL.md](docs/PROTOCOL.md).
+- `/rc/options`, chat settings, chat management, media and `steer`, each behind a feature flag (sections 3.4–3.7).
+- `/rc/info` may report `instance` and `lan`; skills may carry a `label`; pending approvals and questions are re-sent after `ready`; keepalive pings.

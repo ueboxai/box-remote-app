@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -17,13 +19,31 @@ android {
         versionName = "0.1.0"
     }
 
+    // 正式签名的密钥不进仓库：按 REBOX_KEYSTORE_PROPERTIES 指的文件读，默认 ~/.rebox-signing/keystore.properties
+    // （storeFile / storePassword / keyAlias / keyPassword）。找不到就退回调试签名，别人自己编也装得上。
+    val releaseKeystore = (System.getenv("REBOX_KEYSTORE_PROPERTIES")
+        ?.let { file(it) }
+        ?: file("${System.getProperty("user.home")}/.rebox-signing/keystore.properties"))
+        .takeIf { it.isFile }
+        ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore.getProperty("storeFile"))
+                storePassword = releaseKeystore.getProperty("storePassword")
+                keyAlias = releaseKeystore.getProperty("keyAlias")
+                keyPassword = releaseKeystore.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 没配正式签名时先用调试签名，装得上就行；发版前换成自己的 keystore
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
