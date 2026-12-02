@@ -270,6 +270,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         chatId?.let(remote::loadChat)
         chatId?.let(remote::loadSettings)
         chatId?.let(remote::loadTeam)
+        chatId?.let(remote::loadGoal)
     }
     // 团队在跑时隔一会儿重读一次：推送丢了也不至于一直停在旧的样子
     val teamBusy = state.team?.let { team -> team.producer != "idle" || team.members.any { it.status == "working" } } == true
@@ -432,9 +433,10 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 .fillMaxWidth()
                 .alpha(lineAlpha),
         )
-        state.team?.takeIf { it.members.isNotEmpty() || it.objective.isNotBlank() }?.let { team ->
-            TeamStrip(team, onOpen = { teamOpen = true })
-        }
+        val teamShown = state.team?.takeIf { it.members.isNotEmpty() || it.objective.isNotBlank() }
+        teamShown?.let { team -> TeamStrip(team, onOpen = { teamOpen = true }) }
+        // 团队那一条里已经有目标了，不再单放一条
+        if (teamShown == null) state.goal?.takeIf { it.objective.isNotBlank() }?.let { GoalStrip(it) }
 
         Box(Modifier.weight(1f)) {
             LazyColumn(
@@ -705,6 +707,11 @@ private fun MessageItem(
             }
             if (chatId != null && message.media.isNotEmpty()) {
                 MediaStrip(chatId, message.media, Modifier.padding(top = 12.dp))
+            }
+            if (chatId != null && message.changes.isNotEmpty()) {
+                var open by remember(message.id) { mutableStateOf(false) }
+                ChangesRow(message.changes, onOpen = { open = true }, modifier = Modifier.padding(top = 12.dp))
+                if (open) ChangesSheet(chatId, message.changes) { open = false }
             }
             val outputs = actions.outputs
             if (outputs != null && message.outputs.isNotEmpty()) {

@@ -67,6 +67,8 @@ data class ChatState(
     val settings: ChatSettings? = null,
     /** 正在跑的这一轮按发生顺序：正文、工具、插话。插话要画在它发生的地方 */
     val liveParts: List<TimelineItem> = emptyList(),
+    /** `/goal` 定下的目标；没有是 null */
+    val goal: ai.uebox.rebox.data.GoalState? = null,
     /** 这一轮已经收到的最后一个序号 */
     val liveSeq: Long = 0,
     /** 团队模式的近况；这条对话没开过团队是 null */
@@ -323,6 +325,19 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         synchronized(chatStates) { chatStates.getOrPut(chatId) { MutableStateFlow(ChatState()) } }
 
     /** 读这条对话的团队；电脑不支持或没开过团队就什么都不做 */
+    /** 重读这条对话的目标：进对话、一轮开始和结束时 */
+    fun loadGoal(chatId: String) {
+        val api = api ?: return
+        if ("goal" !in features.value) return
+        scope.launch {
+            val goal = runCatching { api.goal(chatId) }.getOrElse { return@launch }
+            stateOf(chatId).update { it.copy(goal = goal) }
+        }
+    }
+
+    suspend fun diff(chatId: String, changeId: String): ai.uebox.rebox.data.FileDiff =
+        withContext(Dispatchers.IO) { (api ?: throw RemoteError(0, "offline")).diff(chatId, changeId) }
+
     fun loadTeam(chatId: String) {
         val api = api ?: return
         if ("team" !in features.value) return
@@ -762,6 +777,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                     it.copy(running = true, liveText = "", liveTools = emptyList(), liveParts = emptyList(), liveSeq = event.seq ?: 0)
                 }
                 markRunning(chatId, true)
+                loadGoal(chatId)
             }
             "text", "tool" -> {
                 remember(chatId, event)
@@ -807,6 +823,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
             "released" -> {
                 state.update { it.settled() }
                 markRunning(chatId, false)
+                loadGoal(chatId)
                 scheduleReload(chatId)
             }
         }

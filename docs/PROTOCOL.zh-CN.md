@@ -63,7 +63,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team", "goal", "changes"]
 }
 ```
 
@@ -152,6 +152,10 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 `GET /rc/chats/<id>/outputs/<编号>?part=<n>`（能力 `outputs`）以 `application/octet-stream` 回这个产出的第 `n × 512 KB` 到 `(n + 1) × 512 KB` 字节，每片都塞得进中转的一帧。`part` 默认 `0`，超出末尾回 `404`。客户端按顺序取，取满 `size` 字节为止。回复里常用电脑上的路径链接这些文件，客户端可以按文件名把链接认回产出。
 
 有能力 `resume` 时，对话正在跑的话 `GET /rc/chats/<id>` 还带 `"live": { "seq": 12, "parts": [{ "kind": "text", "text": "…" }, { "kind": "tool", "name": "read_file" }] }`，是这一轮到目前为止的内容，按发生顺序。这时盘上写到一半的那条回复不放进 `messages`（它落后、会重复）。实时的 `text`、`tool` 事件带同一套 `seq`：断线重连后客户端从 `live` 接上，跳过 `seq` 不大于它的事件。
+
+有能力 `goal` 时，`GET /rc/chats/<id>/goal` 回 `/goal` 定下的目标 `{ "objective", "settled" }`，没有目标回 `404`。客户端在一轮开始和结束时重读。
+
+有能力 `changes` 时，回复带 `"changes": [{ "id": "4.c0", "path", "created", "added", "removed" }]`，这一轮改过的每个文件一项（同一个文件连着改的并成一项）。文件太大算不了时 `added`、`removed` 是 `-1`。`GET /rc/chats/<id>/changes/<编号>` 回 `{ "path", "created", "lines", "truncated"? }`：改动的行加前后各 3 行，每行 `{ "kind": "same" | "add" | "remove", "text", "oldLine"?, "newLine"? }`，中间没动的一段折成 `{ "kind": "gap", "count" }`。
 
 ### 3.5 操作（需要 `operate` 权限）
 

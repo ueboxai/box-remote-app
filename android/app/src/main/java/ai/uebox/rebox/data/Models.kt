@@ -74,6 +74,8 @@ data class ChatMessage(
     val media: List<MediaRef> = emptyList(),
     val files: List<FileRef> = emptyList(),
     val outputs: List<OutputRef> = emptyList(),
+    /** 这条回复改了的文件 */
+    val changes: List<FileChangeRef> = emptyList(),
     /** 刚发出去、电脑还没回来的那条：本机照片的 uri，先拿它画缩略图 */
     val localImages: List<String> = emptyList(),
     /** 有插话的回复才有：正文、工具、插话按发生顺序 */
@@ -298,3 +300,18 @@ data class TeamReport(val report: String = "")
 
 /** 团队里某人刚做的一步 */
 data class TeamLine(val member: String, val text: String, val at: Long)
+
+/** 回复改了的一个文件。`added`、`removed` 算不了时是 -1 */
+@Serializable
+data class FileChangeRef(val id: String, val path: String, val created: Boolean = false, val added: Int = 0, val removed: Int = 0)
+
+/** 差异的一行：`same`、`add`、`remove`，或者折起来的 `gap`（[count] 行没动） */
+@Serializable
+data class DiffLine(val kind: String, val text: String? = null, val oldLine: Int? = null, val newLine: Int? = null, val count: Int = 0)
+
+@Serializable
+data class FileDiff(val path: String = "", val created: Boolean = false, val lines: List<DiffLine> = emptyList(), val truncated: Boolean = false)
+
+/** `/goal` 定下的目标 */
+@Serializable
+data class GoalState(val objective: String = "", val settled: Boolean = false)

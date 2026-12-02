@@ -179,4 +179,13 @@
     <string name="act_board">Checking the board</string>
     <string name="act_generate">Generating assets</string>
     <string name="act_tool">Using %1$s</string>
+    <string name="goal_active">In progress</string>
+    <string name="goal_settled">Done</string>
+    <string name="changes_count">%d files changed</string>
+    <string name="change_created">New</string>
+    <plurals name="diff_gap">
+        <item quantity="one">%d unchanged line</item>
+        <item quantity="other">%d unchanged lines</item>
+    </plurals>
+    <string name="diff_truncated">Too long to show in full</string>
 </resources>

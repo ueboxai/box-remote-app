@@ -2,6 +2,8 @@ package ai.uebox.rebox.net
 
 import ai.uebox.rebox.data.ChatDetailResponse
 import ai.uebox.rebox.data.ChatSettings
+import ai.uebox.rebox.data.FileDiff
+import ai.uebox.rebox.data.GoalState
 import ai.uebox.rebox.data.RemoteTeam
 import ai.uebox.rebox.data.TeamReport
 import ai.uebox.rebox.data.CompactResult
@@ -187,6 +189,18 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
     /** 队员交回的报告原文 */
     suspend fun teamReport(chatId: String, jobId: String): String =
         json.decodeFromString<TeamReport>(call("GET", "/rc/chats/${enc(chatId)}/team/jobs/${enc(jobId)}")).report
+
+    /** 这条对话在追的目标；没有回 null */
+    suspend fun goal(chatId: String): GoalState? {
+        val result = transport.request("GET", "/rc/chats/${enc(chatId)}/goal", null, token())
+        if (result.status == 404) return null
+        if (result.status !in 200..299) throw RemoteError(result.status, result.status.toString())
+        return json.decodeFromString(result.body)
+    }
+
+    /** 一处文件改动的差异 */
+    suspend fun diff(chatId: String, changeId: String): FileDiff =
+        json.decodeFromString(call("GET", "/rc/chats/${enc(chatId)}/changes/${enc(changeId)}"))
 
     /** 回 true 表示电脑把它插进了正在跑的那一轮 */
     suspend fun send(chatId: String, text: String, files: List<String> = emptyList()): Boolean {
