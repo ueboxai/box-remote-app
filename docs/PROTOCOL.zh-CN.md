@@ -63,7 +63,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team"]
 }
 ```
 
@@ -226,6 +226,34 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 - 带文件的消息不插进正在跑的一轮：电脑等这一轮结束，当下一轮发。
 - 电脑按自己输入框的办法处理文件：图内联，文档和表格解析成正文，音视频和其他格式只给路径。传上来的文件一天后删除。
 
+### 3.10 团队模式（能力 `team`）
+
+`GET /rc/chats/<id>/team` 回用 `/team` 开过团队的对话的团队近况，没开过回 `404`：
+
+```json
+{
+  "objective": "做一个霓虹风的俯视角射击小游戏",
+  "producer": "waiting",
+  "awaiting": ["阿星"],
+  "verdict": null,
+  "verdictStale": false,
+  "deliveries": 1,
+  "ended": false,
+  "members": [{ "name": "阿星", "role": "玩法程序", "model": "opus", "status": "working",
+                "activity": "调用 write_local_file scripts/player.gd", "assignment": "主角移动" }],
+  "board": [{ "id": "t1", "title": "主角移动", "owner": "阿星", "status": "doing" }],
+  "jobs": [{ "id": "j1", "member": "小墨", "title": "霓虹立绘", "outcome": "done",
+             "startedAt": 1764590000000, "endedAt": 1764590300000, "hasReport": true }]
+}
+```
+
+- `producer`：`working`（在安排）、`waiting`（等 `awaiting` 里的队员交活）或 `idle`。
+- 队员 `status`：`working`、`waiting`（等回复）、`assigned`（接了活还没开始）、`delivered`、`stopped`（带 `reason`）或 `idle`。`activity` 是电脑给的原文，通常是 `调用 <工具> <目标>`。
+- 任务板 `status`：`todo`、`doing`、`done` 或 `blocked`。`jobs` 新的在前。
+- `GET /rc/chats/<id>/team/jobs/<jobId>` 回 `{ "report": "…" }`，队员交回的报告（Markdown）。
+
+团队在跑时，名册、任务板、派活或谁在跑一变，电脑就推 `team`；队员每做一步推一条 `team-activity`。团队模式不弹工具审批。
+
 ## 4. 实时事件
 
 WebSocket 连 `GET /rc/events`。
@@ -240,6 +268,9 @@ WebSocket 连 `GET /rc/events`。
 | `text`             | `text`                                           | 助手正文增量，按顺序拼接 |
 | `tool`             | `toolName`                                       | 开始调用一个工具         |
 | `report`           | `status`（`running`/`done`/`blocked`）、`message` | Agent 用口语汇报进度     |
+| `progress`         | `toolName`、`text`                               | 长工具报的一行进度       |
+| `team`             |                                                  | 团队有变化，重读 `/team` |
+| `team-activity`    | `member`、`text`、`at`                           | 某个队员刚做的一步       |
 | `approval`         | `toolCallId`、`toolName`、`risk`、`allowAlways`  | 等用户审批               |
 | `approval-settled` | `toolCallId`                                     | 那次审批有结果了或超时了 |
 | `question`         | `toolCallId`、`questions[]`                      | Agent 向用户提问         |

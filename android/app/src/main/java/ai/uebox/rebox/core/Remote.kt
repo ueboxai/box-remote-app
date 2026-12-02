@@ -1,6 +1,8 @@
 package ai.uebox.rebox.core
 
 import ai.uebox.rebox.data.ChatMessage
+import ai.uebox.rebox.data.TeamLine
+import ai.uebox.rebox.data.RemoteTeam
 import ai.uebox.rebox.data.FileRef
 import ai.uebox.rebox.data.OutputRef
 import android.content.ContentResolver
@@ -67,6 +69,10 @@ data class ChatState(
     val liveParts: List<TimelineItem> = emptyList(),
     /** 这一轮已经收到的最后一个序号 */
     val liveSeq: Long = 0,
+    /** 团队模式的近况；这条对话没开过团队是 null */
+    val team: RemoteTeam? = null,
+    /** 队员刚做的几步，新的在后（最多留 40 条） */
+    val teamFeed: List<TeamLine> = emptyList(),
 )
 
 /** 接上一个正文或工具事件。序号不比已有的大就是收过的，跳过 */
@@ -315,6 +321,31 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
 
     private fun stateOf(chatId: String): MutableStateFlow<ChatState> =
         synchronized(chatStates) { chatStates.getOrPut(chatId) { MutableStateFlow(ChatState()) } }
+
+    /** 读这条对话的团队；电脑不支持或没开过团队就什么都不做 */
+    fun loadTeam(chatId: String) {
+        val api = api ?: return
+        if ("team" !in features.value) return
+        scope.launch {
+            val team = runCatching { api.team(chatId) }.getOrNull() ?: return@launch
+            stateOf(chatId).update { it.copy(team = team) }
+        }
+    }
+
+    /** 任务板一变电脑就推一次，几个人同时开工会连着来：合并成一次重读 */
+    private fun scheduleTeamReload(chatId: String) {
+        teamJobs[chatId]?.cancel()
+        teamJobs[chatId] = scope.launch {
+            delay(400)
+            loadTeam(chatId)
+        }
+    }
+
+    private val teamJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    /** 队员交回的报告原文 */
+    suspend fun teamReport(chatId: String, jobId: String): String? =
+        runCatching { api?.teamReport(chatId, jobId) }.getOrNull()
 
     fun loadChat(chatId: String, attempt: Int = 0) {
         val api = api ?: return
@@ -736,6 +767,25 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                 remember(chatId, event)
                 state.update { it.applyLive(event) }
             }
+            "team" -> scheduleTeamReload(chatId)
+            "team-activity" -> {
+                val member = event.member ?: return
+                val text = event.text ?: return
+                state.update { s ->
+                    val line = TeamLine(member, text, event.at ?: System.currentTimeMillis())
+                    s.copy(
+                        teamFeed = (s.teamFeed + line).takeLast(40),
+                        // 先在手机上把这个人标成在干活，等重读的那份到了再以它为准
+                        team = s.team?.let { team ->
+                            team.copy(
+                                members = team.members.map { m ->
+                                    if (m.name.equals(member, ignoreCase = true)) m.copy(status = "working", activity = text) else m
+                                },
+                            )
+                        },
+                    )
+                }
+            }
             "approval" -> {
                 state.update { it.copy(pending = it.pending.filterNot { p -> p.toolCallId == event.toolCallId } + event) }
                 _alerts.tryEmit(Alert.Approval(chatId, event))
@@ -783,6 +833,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     /** 桌面端每 2 秒落一次盘，跑完等它写完再读 */
     private fun scheduleReload(chatId: String) {
         reloadJobs[chatId]?.cancel()
+        scheduleTeamReload(chatId)
         reloadJobs[chatId] = scope.launch {
             delay(2_500)
             loadChat(chatId)

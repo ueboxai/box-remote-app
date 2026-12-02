@@ -269,7 +269,17 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     LaunchedEffect(chatId) {
         chatId?.let(remote::loadChat)
         chatId?.let(remote::loadSettings)
+        chatId?.let(remote::loadTeam)
     }
+    // 团队在跑时隔一会儿重读一次：推送丢了也不至于一直停在旧的样子
+    val teamBusy = state.team?.let { team -> team.producer != "idle" || team.members.any { it.status == "working" } } == true
+    LaunchedEffect(chatId, teamBusy) {
+        while (teamBusy && chatId != null) {
+            kotlinx.coroutines.delay(15_000)
+            remote.loadTeam(chatId)
+        }
+    }
+    var teamOpen by remember(chatId) { mutableStateOf(false) }
     // 开新对话时刷一下选项：电脑上刚加的模型、刚建的项目要能选到
     LaunchedEffect(chatId == null) { if (chatId == null) remote.reloadOptions() }
     // 一轮跑完，设置可能在桌面上被改过
@@ -422,6 +432,9 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 .fillMaxWidth()
                 .alpha(lineAlpha),
         )
+        state.team?.takeIf { it.members.isNotEmpty() || it.objective.isNotBlank() }?.let { team ->
+            TeamStrip(team, onOpen = { teamOpen = true })
+        }
 
         Box(Modifier.weight(1f)) {
             LazyColumn(
@@ -454,7 +467,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 }
                 if (state.running) {
                     item(key = "live") {
-                        LiveBlock(state.liveParts, Modifier.animateItem())
+                        LiveBlock(state.liveParts, Modifier.animateItem(), team = state.team, teamFeed = state.teamFeed)
                     }
                 }
                 items(state.messages.reversed(), key = { it.id }) { message ->
@@ -602,6 +615,10 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 pickFiles.launch(arrayOf("*/*"))
             },
         )
+    }
+
+    if (teamOpen && chatId != null) {
+        state.team?.let { team -> TeamSheet(chatId, team) { teamOpen = false } }
     }
 
     confirmRegenerate?.let { message ->
@@ -835,7 +852,12 @@ private fun ToolRow(tools: List<String>) {
 }
 
 @Composable
-private fun LiveBlock(parts: List<TimelineItem>, modifier: Modifier = Modifier) {
+private fun LiveBlock(
+    parts: List<TimelineItem>,
+    modifier: Modifier = Modifier,
+    team: ai.uebox.rebox.data.RemoteTeam? = null,
+    teamFeed: List<ai.uebox.rebox.data.TeamLine> = emptyList(),
+) {
     val colors = Rb.colors
     val caret = rememberInfiniteTransition(label = "caret").animateFloat(
         initialValue = 1f,
@@ -859,8 +881,11 @@ private fun LiveBlock(parts: List<TimelineItem>, modifier: Modifier = Modifier) 
     val last = visible.lastOrNull()
     Column(modifier.fillMaxWidth()) {
         if (visible.isNotEmpty()) Timeline(visible, caretAlpha = if (last?.kind == "text") caret.value else null)
-        // 最后一步不是正文时，说一下现在在干什么
-        if (last?.kind != "text") {
+        // 团队在干活：说每个人在做什么，比「正在思考」有用得多
+        val teamActive = team != null && (teamFeed.isNotEmpty() || team.members.any { it.status == "working" })
+        if (teamActive) {
+            TeamLiveFeed(team, teamFeed, Modifier.padding(top = if (parts.isEmpty()) 0.dp else 14.dp))
+        } else if (last?.kind != "text") {
             Row(
                 Modifier.padding(top = if (parts.isEmpty()) 0.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

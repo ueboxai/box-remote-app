@@ -72,7 +72,7 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team"]
 }
 ```
 
@@ -289,6 +289,36 @@ by id.
   parsed to text, audio and video passed by path, anything else passed by path. Uploads are
   deleted after a day.
 
+### 3.10 Team mode (feature `team`)
+
+`GET /rc/chats/<id>/team` returns the team of a chat started with `/team`, or `404` if it has none:
+
+```json
+{
+  "objective": "A neon top-down shooter",
+  "producer": "waiting",
+  "awaiting": ["Axing"],
+  "verdict": null,
+  "verdictStale": false,
+  "deliveries": 1,
+  "ended": false,
+  "members": [{ "name": "Axing", "role": "Gameplay", "model": "opus", "status": "working",
+                "activity": "调用 write_local_file scripts/player.gd", "assignment": "Player movement" }],
+  "board": [{ "id": "t1", "title": "Player movement", "owner": "Axing", "status": "doing" }],
+  "jobs": [{ "id": "j1", "member": "Mo", "title": "Neon sprites", "outcome": "done",
+             "startedAt": 1764590000000, "endedAt": 1764590300000, "hasReport": true }]
+}
+```
+
+- `producer`: `working` (planning), `waiting` (blocked until the members in `awaiting` deliver) or `idle`.
+- Member `status`: `working`, `waiting` (for a reply), `assigned` (has work, not started), `delivered`,
+  `stopped` (with `reason`) or `idle`. `activity` is the host's raw line, usually `调用 <tool> <target>`.
+- Board `status`: `todo`, `doing`, `done` or `blocked`. `jobs` are newest first.
+- `GET /rc/chats/<id>/team/jobs/<jobId>` returns `{ "report": "…" }`, the member's report as Markdown.
+
+While a team runs, the host sends `team` whenever the roster, board, jobs or who is running changes,
+and `team-activity` for every step a member takes. Team runs never ask for tool approvals.
+
 ## 4. Live events
 
 `GET /rc/events` as a WebSocket.
@@ -305,6 +335,9 @@ by id.
 | `text`             | `text`                                           | Assistant text delta; append in order    |
 | `tool`             | `toolName`                                       | A tool call started                      |
 | `report`           | `status` (`running`/`done`/`blocked`), `message` | The agent reported progress in words     |
+| `progress`         | `toolName`, `text`                               | One progress line from a long tool       |
+| `team`             |                                                  | Team state changed; re-read `/team`      |
+| `team-activity`    | `member`, `text`, `at`                           | A team member just did something         |
 | `approval`         | `toolCallId`, `toolName`, `risk`, `allowAlways`  | Waiting for the user to approve          |
 | `approval-settled` | `toolCallId`                                     | That approval was answered or timed out  |
 | `question`         | `toolCallId`, `questions[]`                      | The agent asked the user something       |

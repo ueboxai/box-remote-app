@@ -2,6 +2,8 @@ package ai.uebox.rebox.net
 
 import ai.uebox.rebox.data.ChatDetailResponse
 import ai.uebox.rebox.data.ChatSettings
+import ai.uebox.rebox.data.RemoteTeam
+import ai.uebox.rebox.data.TeamReport
 import ai.uebox.rebox.data.CompactResult
 import ai.uebox.rebox.data.HostInfo
 import ai.uebox.rebox.data.ModelRef
@@ -173,6 +175,18 @@ class RemoteApi(private val transport: Transport, private val token: () -> Strin
         }
         return result.bytes
     }
+
+    /** 这条对话的团队；没开过团队回 null */
+    suspend fun team(chatId: String): RemoteTeam? {
+        val result = transport.request("GET", "/rc/chats/${enc(chatId)}/team", null, token())
+        if (result.status == 404) return null
+        if (result.status !in 200..299) throw RemoteError(result.status, result.status.toString())
+        return json.decodeFromString(result.body)
+    }
+
+    /** 队员交回的报告原文 */
+    suspend fun teamReport(chatId: String, jobId: String): String =
+        json.decodeFromString<TeamReport>(call("GET", "/rc/chats/${enc(chatId)}/team/jobs/${enc(jobId)}")).report
 
     /** 回 true 表示电脑把它插进了正在跑的那一轮 */
     suspend fun send(chatId: String, text: String, files: List<String> = emptyList()): Boolean {

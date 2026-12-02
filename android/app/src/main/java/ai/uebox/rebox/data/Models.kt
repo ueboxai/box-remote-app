@@ -188,6 +188,9 @@ data class RunEvent(
     val message: String? = null,
     val status: String? = null,
     val scope: String? = null,
+    /** `team-activity`：哪个队员、什么时候 */
+    val member: String? = null,
+    val at: Long? = null,
     /** 这一轮里的序号；和读对话时给的 [LiveTurn.seq] 对上，重连后不重复、不漏 */
     val seq: Long? = null,
 )
@@ -245,3 +248,53 @@ data class RelayFrame(
 
 @Serializable
 data class UploadResponse(val id: String)
+
+/** 团队模式（`GET /rc/chats/:id/team`）：谁在干什么、交了什么、卡在哪 */
+@Serializable
+data class RemoteTeam(
+    val objective: String = "",
+    /** 制作人：`working` 在安排、`waiting` 在等队员交活、`idle` 没在跑 */
+    val producer: String = "idle",
+    val awaiting: List<String> = emptyList(),
+    val verdict: String? = null,
+    val verdictStale: Boolean = false,
+    val deliveries: Int = 0,
+    val ended: Boolean = false,
+    val members: List<TeamMemberView> = emptyList(),
+    val board: List<TeamTask> = emptyList(),
+    val jobs: List<TeamJobView> = emptyList(),
+)
+
+/** `status`：working / waiting / assigned / delivered / stopped / idle */
+@Serializable
+data class TeamMemberView(
+    val name: String,
+    val role: String = "",
+    val model: String? = null,
+    val status: String = "idle",
+    val activity: String? = null,
+    val assignment: String? = null,
+    val reason: String? = null,
+)
+
+/** `status`：todo / doing / done / blocked */
+@Serializable
+data class TeamTask(val id: String, val title: String, val owner: String? = null, val status: String = "todo")
+
+@Serializable
+data class TeamJobView(
+    val id: String,
+    val member: String,
+    val title: String,
+    val outcome: String? = null,
+    val reason: String? = null,
+    val startedAt: Long = 0,
+    val endedAt: Long? = null,
+    val hasReport: Boolean = false,
+)
+
+@Serializable
+data class TeamReport(val report: String = "")
+
+/** 团队里某人刚做的一步 */
+data class TeamLine(val member: String, val text: String, val at: Long)
