@@ -120,6 +120,20 @@ private fun parse(source: String): List<Block> {
     return blocks
 }
 
+private val IMAGE = Regex("""!\[([^\]]*)]\((<[^>]*>|[^)\s]+)\)""")
+
+/**
+ * `![说明](地址)`：电脑上的图由盒子放进消息的图片栏，正文里去掉；网络图片留成一条链接
+ */
+private fun stripImages(source: String): String = IMAGE.replace(source) { m ->
+    val url = m.groupValues[2].removeSurrounding("<", ">")
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+        "[${m.groupValues[1].ifBlank { url }}]($url)"
+    } else {
+        ""
+    }
+}
+
 private val INLINE = Regex("""(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+]\([^)\s]+\))""")
 
 private fun inline(text: String, codeBg: Color, linkColor: Color, onLink: ((String) -> Unit)?): AnnotatedString = buildAnnotatedString {
@@ -154,7 +168,7 @@ private fun inline(text: String, codeBg: Color, linkColor: Color, onLink: ((Stri
 @Composable
 fun Markdown(text: String, modifier: Modifier = Modifier, caretAlpha: Float? = null, onLink: ((String) -> Unit)? = null) {
     val colors = Rb.colors
-    val blocks = remember(text) { parse(text) }
+    val blocks = remember(text) { parse(stripImages(text)) }
     val body = MaterialTheme.typography.bodyLarge.copy(color = colors.text)
     // 流式输出时在最后一段文字末尾跟一个闪烁的光标；最后一块是代码块就放在它下面
     val caretBlock = if (caretAlpha == null) null else blocks.lastOrNull()?.takeIf { it !is Block.Code && it != Block.Rule }
