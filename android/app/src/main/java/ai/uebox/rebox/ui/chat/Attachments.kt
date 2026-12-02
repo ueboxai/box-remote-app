@@ -109,8 +109,8 @@ fun AttachSheet(
                     AttachTile(RbIcons.File, stringResource(R.string.attach_files), onFiles, Modifier.weight(1f))
                 }
             }
-            InsertRow(RbIcons.Target, stringResource(R.string.mode_goal), code = "/goal") { onInsert("/goal ") }
-            InsertRow(RbIcons.Team, stringResource(R.string.mode_team), code = "/team") { onInsert("/team ") }
+            InsertRow(RbIcons.Target, stringResource(R.string.mode_goal), code = "/goal") { onInsert("/goal") }
+            InsertRow(RbIcons.Team, stringResource(R.string.mode_team), code = "/team") { onInsert("/team") }
             if (skills.isNotEmpty()) {
                 Text(
                     stringResource(R.string.skills_title),
@@ -120,7 +120,7 @@ fun AttachSheet(
                 )
                 skills.forEach { skill ->
                     InsertRow(RbIcons.Spark, skill.name, detail = skill.description.takeIf { it.isNotBlank() }) {
-                        onInsert("\$${skill.name} ")
+                        onInsert("\$${skill.name}")
                     }
                 }
             }
@@ -167,6 +167,50 @@ private fun AttachTile(icon: ImageVector, label: String, onClick: () -> Unit, mo
         Icon(icon, null, Modifier.size(24.dp), tint = colors.text)
         Spacer(Modifier.height(8.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+    }
+}
+
+/** 输入框上方选好的模式和技能，发出去时拼在正文前面；点一下去掉 */
+@Composable
+fun ModeTray(tokens: List<String>, onRemove: (String) -> Unit, modifier: Modifier = Modifier) {
+    LazyRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp),
+    ) {
+        items(tokens, key = { it }) { token -> ModeChip(token) { onRemove(token) } }
+    }
+}
+
+@Composable
+private fun ModeChip(token: String, onRemove: () -> Unit) {
+    val colors = Rb.colors
+    val (icon, label) = when (token) {
+        "/goal" -> RbIcons.Target to stringResource(R.string.mode_goal)
+        "/team" -> RbIcons.Team to stringResource(R.string.mode_team)
+        else -> RbIcons.Spark to token.removePrefix("$")
+    }
+    Row(
+        Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(colors.raised)
+            .pressable(onClick = onRemove)
+            .padding(start = 12.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = colors.text)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 160.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Icon(RbIcons.Close, stringResource(R.string.remove), Modifier.size(12.dp), tint = colors.textMuted)
     }
 }
 

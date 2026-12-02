@@ -133,6 +133,9 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     val canOperate = host?.canOperate == true
     val options by remote.options.collectAsStateWithLifecycle()
     var draft by remember(chatId) { mutableStateOf("") }
+    // 选好的 /goal、/team、$技能，显示成输入框上方的标签，发的时候拼到正文前面
+    val modes = remember(chatId) { mutableStateListOf<String>() }
+    var focusComposer by remember { mutableStateOf(0) }
     // 新对话发第一句之前，设置先记在手机上，发的时候一起带过去
     var draftModel by remember { mutableStateOf<ModelRef?>(null) }
     var draftApproval by remember { mutableStateOf<String?>(null) }
@@ -304,8 +307,9 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     val compactTooShort = stringResource(R.string.compact_too_short)
     val compactAlready = stringResource(R.string.compact_already)
     fun send() {
-        val text = draft.trim()
-        if ((text.isEmpty() && attachments.isEmpty()) || sending) return
+        val body = draft.trim()
+        if ((body.isEmpty() && attachments.isEmpty()) || sending) return
+        val text = (modes + body).filter { it.isNotEmpty() }.joinToString(" ")
         if (attachments.any { !it.ready }) {
             toast = uploadWait
             return
@@ -318,6 +322,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 remote.newChat(text, draftModel, draftApproval, draftProject, files)
                     .onSuccess {
                         draft = ""
+                        modes.clear()
                         attachments.clear()
                         onCreated(it)
                     }
@@ -326,6 +331,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 val error = remote.send(chatId, text, files)
                 if (error == null) {
                     draft = ""
+                    modes.clear()
                     attachments.clear()
                 } else {
                     toast = describe(error)
@@ -545,14 +551,19 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                         Icon(RbIcons.Plus, stringResource(R.string.attach), Modifier.size(22.dp), tint = colors.textSecondary)
                     }
                 },
-                top = if (attachments.isNotEmpty()) {
+                top = if (attachments.isNotEmpty() || modes.isNotEmpty()) {
                     {
-                        AttachmentTray(
-                            attachments,
-                            onRemove = { item -> attachments.removeAll { it.key == item.key } },
-                            onRetry = ::startUpload,
-                            modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
-                        )
+                        if (modes.isNotEmpty()) {
+                            ModeTray(modes, onRemove = { modes.remove(it) }, modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp))
+                        }
+                        if (attachments.isNotEmpty()) {
+                            AttachmentTray(
+                                attachments,
+                                onRemove = { item -> attachments.removeAll { it.key == item.key } },
+                                onRetry = ::startUpload,
+                                modifier = Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
+                            )
+                        }
                     }
                 } else {
                     null
@@ -569,6 +580,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 sending = sending,
                 onSend = ::send,
                 autoFocus = chatId == null,
+                focusSignal = focusComposer,
                 onStop = {
                     scope.launch {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -594,9 +606,10 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
             onDismiss = { attachOpen = false },
             canAttach = "upload" in features,
             skills = options?.skills.orEmpty(),
-            onInsert = { prefix ->
+            onInsert = { token ->
                 attachOpen = false
-                draft = prefix + draft.trimStart()
+                if (token !in modes) modes.add(token)
+                focusComposer++
             },
             onCamera = {
                 attachOpen = false
@@ -1124,10 +1137,18 @@ private fun Composer(
     onVoice: (() -> Unit)? = null,
     top: (@Composable () -> Unit)? = null,
     canSend: Boolean = false,
+    focusSignal: Int = 0,
 ) {
     val colors = Rb.colors
     val focus = remember { FocusRequester() }
     LaunchedEffect(autoFocus) { if (autoFocus) focus.requestFocus() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusSignal) {
+        if (focusSignal > 0) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
     Column(
         Modifier
             .fillMaxWidth()
