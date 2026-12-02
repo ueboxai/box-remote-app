@@ -37,6 +37,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -215,6 +216,7 @@ class Remote(
     private var watchdog: Job? = null
     private var retry = 0
     private val reloadJobs = mutableMapOf<String, Job>()
+    private val archiving = mutableMapOf<String, Job>()
 
     /** 后台提醒开着、或者界面在前台时才保持推送连接 */
     private val wantEvents = MutableStateFlow(false)
@@ -703,15 +705,25 @@ class Remote(
         return act { it.pin(chatId, pinned) }.also { refreshChats() }
     }
 
-    suspend fun archive(chatId: String): String? {
-        val before = _chats.value
+    /** 归档请求放在自己的作用域里跑：离开列表页不会被掐断，撤销时也能等它先到电脑 */
+    fun archive(chatId: String) {
+        val chat = _chats.value.firstOrNull { it.id == chatId }
         _chats.update { list -> list.filterNot { it.id == chatId } }
-        return act { it.archive(chatId) }.also { if (it != null) _chats.value = before }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            if (act { it.archive(chatId) } != null && chat != null) {
+                _chats.update { list -> if (list.any { it.id == chatId }) list else sortChats(list + chat) }
+            }
+        }
+        synchronized(archiving) { archiving[chatId] = job }
+        job.invokeOnCompletion { synchronized(archiving) { archiving.remove(chatId, job) } }
+        job.start()
     }
 
     /** 撤销归档：放回列表，再按桌面的排序刷一遍。归档时电脑顺手取消了置顶，这里也放回去 */
     suspend fun unarchive(chat: ChatSummary): String? {
-        _chats.update { list -> sortChats(list + chat) }
+        _chats.update { list -> sortChats(list.filterNot { it.id == chat.id } + chat) }
+        // 归档还没到电脑就发撤销，两个请求可能反着到，最后还是归档的
+        synchronized(archiving) { archiving[chat.id] }?.join()
         return act {
             it.archive(chat.id, archived = false)
             if (chat.pinned) it.pin(chat.id, true)

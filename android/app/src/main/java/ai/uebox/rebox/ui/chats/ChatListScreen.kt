@@ -133,7 +133,7 @@ fun ChatListScreen(
     fun archive(chat: ChatSummary) {
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
         archived = chat
-        scope.launch { remote.archive(chat.id) }
+        remote.archive(chat.id)
     }
     LaunchedEffect(archived) {
         if (archived != null) {
@@ -390,6 +390,10 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
 private fun SwipeToArchive(onArchive: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val colors = Rb.colors
     val state = rememberSwipeToDismissBoxState()
+    // 列表按 id 存着滑动状态：撤销归档后这一行回来时还是滑走的样子，先拉回原位
+    LaunchedEffect(state) {
+        if (state.currentValue != SwipeToDismissBoxValue.Settled) state.snapTo(SwipeToDismissBoxValue.Settled)
+    }
     // 没在滑的行不排背景里的图标和字
     val swiping by remember(state) { derivedStateOf { state.dismissDirection != SwipeToDismissBoxValue.Settled } }
     SwipeToDismissBox(
