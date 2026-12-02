@@ -137,6 +137,8 @@
     <string name="mode_goal">目标模式</string>
     <string name="mode_team">团队模式</string>
     <string name="skills_title">技能</string>
+    <string name="skills_search_hint">搜索技能</string>
+    <string name="skills_search_empty">没有匹配的技能</string>
     <string name="context_label">上下文</string>
     <string name="compact">压缩</string>
     <string name="compacted">已压缩</string>

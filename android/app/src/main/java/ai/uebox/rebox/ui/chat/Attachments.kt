@@ -1,8 +1,6 @@
 package ai.uebox.rebox.ui.chat
 
 import ai.uebox.rebox.data.SkillRef
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.font.FontFamily
 import ai.uebox.rebox.R
 import ai.uebox.rebox.core.Attachment
@@ -30,15 +28,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -48,14 +49,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,12 +97,18 @@ fun AttachSheet(
             )
         },
     ) {
+        val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.75f
+        var query by rememberSaveable { mutableStateOf("") }
+        val shown = remember(skills, query) {
+            val q = query.trim()
+            if (q.isEmpty()) skills
+            else skills.filter { it.name.contains(q, ignoreCase = true) || it.description.contains(q, ignoreCase = true) }
+        }
         Column(
             Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp),
+                .heightIn(max = maxHeight)
+                .navigationBarsPadding(),
         ) {
             if (canAttach) {
                 Row(
@@ -118,11 +131,78 @@ fun AttachSheet(
                     color = colors.textMuted,
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
                 )
-                skills.forEach { skill ->
-                    InsertRow(RbIcons.Spark, skill.name, detail = skill.description.takeIf { it.isNotBlank() }) {
-                        onInsert("\$${skill.name}")
+                if (skills.size > SKILL_SEARCH_MIN) {
+                    SkillSearch(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
+                LazyColumn(
+                    Modifier.weight(1f, fill = false),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    items(shown) { skill ->
+                        InsertRow(RbIcons.Spark, skill.label ?: skill.name, detail = skill.description.takeIf { it.isNotBlank() }) {
+                            onInsert("\$${skill.name}")
+                        }
+                    }
+                    if (shown.isEmpty()) {
+                        item {
+                            Text(
+                                stringResource(R.string.skills_search_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textMuted,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                            )
+                        }
                     }
                 }
+            } else {
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+/** 技能多于这个数才出搜索框 */
+private const val SKILL_SEARCH_MIN = 6
+
+@Composable
+private fun SkillSearch(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val colors = Rb.colors
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(colors.raised)
+            .padding(start = 14.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(RbIcons.Search, null, Modifier.size(18.dp), tint = colors.textMuted)
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
+            cursorBrush = SolidColor(colors.text),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        Text(stringResource(R.string.skills_search_hint), style = MaterialTheme.typography.bodyLarge, color = colors.textMuted)
+                    }
+                    inner()
+                }
+            },
+        )
+        if (value.isNotEmpty()) {
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .pressable { onChange("") },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(RbIcons.Close, stringResource(R.string.remove), Modifier.size(14.dp), tint = colors.textMuted)
             }
         }
     }
