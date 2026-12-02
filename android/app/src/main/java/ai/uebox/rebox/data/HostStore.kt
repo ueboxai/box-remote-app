@@ -99,6 +99,18 @@ class HostStore(private val context: Context) {
         return HostSecrets(token, relay)
     }
 
+    /**
+     * 电脑的地址这类信息变了：在存着的那条上改，令牌和当前选中的不动。
+     * [change] 拿到的是盘上现在的那条，不是调用方手里可能已经旧了的那份。
+     */
+    suspend fun update(hostId: String, change: (Host) -> Host) {
+        context.store.edit { prefs ->
+            val current = decodeHosts(prefs)
+            val next = current.map { if (it.id == hostId) change(it) else it }
+            if (next != current) prefs[hostsKey] = json.encodeToString(next)
+        }
+    }
+
     suspend fun setActive(hostId: String) = context.store.edit { it[activeKey] = hostId }
 
     suspend fun setBackgroundAlerts(enabled: Boolean) = context.store.edit { it[backgroundKey] = enabled }

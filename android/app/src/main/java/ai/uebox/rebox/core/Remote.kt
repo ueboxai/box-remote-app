@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import ai.uebox.rebox.data.ChatSummary
 import ai.uebox.rebox.data.Host
+import ai.uebox.rebox.data.HostInfo
 import ai.uebox.rebox.data.HostSecrets
 import ai.uebox.rebox.data.HostStore
 import ai.uebox.rebox.data.PairingLink
@@ -27,12 +28,14 @@ import ai.uebox.rebox.net.EventsHandle
 import ai.uebox.rebox.net.EventsListener
 import ai.uebox.rebox.net.RelayTransport
 import ai.uebox.rebox.net.Route
+import ai.uebox.rebox.net.RouteClosed
 import ai.uebox.rebox.net.RouteTransport
 import ai.uebox.rebox.net.RemoteApi
 import ai.uebox.rebox.net.RemoteError
 import ai.uebox.rebox.net.json
 import kotlinx.serialization.json.JsonPrimitive
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,16 +46,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 
-enum class LinkState { Idle, Connecting, Online, Offline, Unauthorized }
+/**
+ * 和当前这台电脑的连接。连不上时尽量说清是哪一头的事：
+ * [NoNetwork] 手机没网，[HostOffline] 电脑没开或没连上中转，[Quota] 本月中转流量用完，
+ * [Full] 这台电脑连着的手机到上限了；说不清的是 [Offline]。这几种都会自己接着重试。
+ */
+enum class LinkState { Idle, Connecting, Online, Offline, NoNetwork, HostOffline, Quota, Full, Unauthorized }
 
 /** 一条对话在手机上的样子：盘上的消息 + 正在跑的那一轮 */
 data class ChatState(
@@ -146,7 +157,12 @@ const val PROTOCOL = 1
 /**
  * 当前这台电脑的连接、对话缓存和实时进度。界面和后台服务共用这一份。
  */
-class Remote(private val store: HostStore, private val foreground: StateFlow<Boolean>) {
+class Remote(
+    private val store: HostStore,
+    private val foreground: StateFlow<Boolean>,
+    /** 手机现在用的网，见 [NetworkWatch]；没网是 null */
+    private val network: StateFlow<String?>,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _host = MutableStateFlow<Host?>(null)
@@ -185,10 +201,18 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     private val _route = MutableStateFlow<Route?>(null)
     /** 当前电脑走的是局域网还是中转；还没连上是 null */
     val route: StateFlow<Route?> = _route
-    private var api: RemoteApi? = null
+    @Volatile private var api: RemoteApi? = null
+
+    /** [api] 连的是哪台电脑。换电脑时先清 [api] 再改它，所以拿着旧 [api] 的回包对不上就知道过期了 */
+    @Volatile private var apiHostId: String? = null
     private var secrets: HostSecrets? = null
-    private var events: EventsHandle? = null
+
+    /** 推送连上（收到 ready）过几次 */
+    @Volatile private var readies = 0
+    @Volatile private var events: EventsHandle? = null
+    private val eventsLock = Any()
     private var reconnectJob: Job? = null
+    private var watchdog: Job? = null
     private var retry = 0
     private val reloadJobs = mutableMapOf<String, Job>()
 
@@ -200,24 +224,69 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         scope.launch {
             combine(store.hosts, store.activeHostId) { hosts, active ->
                 hosts.firstOrNull { it.id == active } ?: hosts.firstOrNull()
-            }.distinctUntilChanged().collect { switchTo(it) }
+            }.distinctUntilChanged().collect { next ->
+                val current = _host.value
+                if (next != null && current != null && next.id == current.id && next.pairedAt == current.pairedAt) {
+                    // 还是那次配对，只是电脑报的地址这类信息变了：连接不动，下次挑路用新地址
+                    _host.value = next
+                    transport?.updateLan(next.lanUrls)
+                } else {
+                    switchTo(next)
+                }
+            }
         }
         scope.launch {
-            combine(foreground, store.backgroundAlerts) { fg, bg -> fg || bg }
+            var wasForeground = false
+            combine(foreground, store.backgroundAlerts) { fg, bg -> fg to bg }
                 .distinctUntilChanged()
-                .collect { want ->
-                    wantEvents.value = want
-                    if (want) connectEvents() else disconnectEvents()
+                .collect { (fg, bg) ->
+                    val cameForward = fg && !wasForeground
+                    wasForeground = fg
+                    wantEvents.value = fg || bg
+                    when {
+                        !wantEvents.value -> disconnectEvents()
+                        _host.value == null -> Unit
+                        // 没连着（后台时收掉了，或者正等着下一次重试）：马上连，不等退避
+                        events == null -> {
+                            reconnectNow(hard = false)
+                            verifyLink()
+                        }
+                        cameForward && _link.value == LinkState.Online -> {
+                            refreshChats()
+                            verifyLink()
+                        }
+                    }
                 }
         }
         scope.launch {
-            foreground.collect { visible -> if (visible && _host.value != null) refreshChats() }
+            var last = network.value
+            network.collectLatest { now ->
+                // 换网时系统会连着报几次（先断、再连、再给地址），等它停下来再动
+                delay(NETWORK_SETTLE_MS)
+                if (now == last) return@collectLatest
+                last = now
+                if (_host.value == null) return@collectLatest
+                if (now == null) {
+                    // 没网了：旧连接留着也没用，收掉并说清原因。退避照常走，网一回来马上重连
+                    disconnectEvents()
+                    transport?.reset()
+                    if (_link.value != LinkState.Unauthorized) _link.value = LinkState.NoNetwork
+                    scheduleReconnect()
+                } else {
+                    reconnectNow(hard = true)
+                }
+            }
         }
     }
 
     private suspend fun switchTo(host: Host?) {
         disconnectEvents()
+        // 先把旧电脑的接口摘掉：它还在路上的回包看到接口换了就作罢，不会记到新电脑头上
+        api = null
+        apiHostId = null
+        secrets = null
         transport?.close()
+        transport = null
         routeJob?.cancel()
         _route.value = null
         _options.value = null
@@ -226,19 +295,19 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         _chats.value = emptyList()
         _host.value = host
         if (host == null) {
-            transport = null
-            api = null
-            secrets = null
             _link.value = LinkState.Idle
             return
         }
         val stored = store.secrets(host.id)
         secrets = stored
-        val next = stored?.let { routesFor(host.lanUrls, host.relayOrigins, host.relayHostId, it.relayKey) }
+        val next = stored?.let {
+            routesFor(host.lanUrls, host.relayOrigins, host.relayHostId, it.relayKey) { _host.value?.instance }
+        }
         transport = next
-        routeJob?.cancel()
         routeJob = next?.let { t -> scope.launch { t.route.collect { _route.value = it } } }
-        api = next?.let { RemoteApi(it) { secrets?.token } }
+        apiHostId = host.id
+        // 令牌是这台电脑的那份，不跟着之后换电脑变
+        api = next?.let { RemoteApi(it) { stored.token } }
         if (next == null) {
             _link.value = LinkState.Unauthorized
             return
@@ -251,12 +320,30 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     /** 问一下电脑支持哪些能力；支持设置就顺带把选项拉下来 */
     fun refreshCapabilities() {
         val api = api ?: return
+        val hostId = apiHostId ?: return
         scope.launch {
             val info = runCatching { api.info() }.getOrNull() ?: return@launch
+            if (this@Remote.api !== api) return@launch
             _features.value = info.features.toSet()
+            rememberRoutes(hostId, info)
             if ("settings" in info.features) {
-                runCatching { api.options() }.onSuccess { _options.value = it }
+                runCatching { api.options() }.onSuccess { if (this@Remote.api === api) _options.value = it }
             }
+        }
+    }
+
+    /** 电脑报了标识和现在的局域网地址：记到 [hostId] 那条上。电脑换了地址，下次就能直连到新地址 */
+    private suspend fun rememberRoutes(hostId: String, info: HostInfo) {
+        val reported = info.lan?.filter { LAN_ENDPOINT.matches(it) }?.map { "http://$it" }
+        try {
+            // 只换电脑自己报的那一份；配对时带来的地址（用户可能手改过）不动
+            store.update(hostId) { host ->
+                host.copy(instance = info.instance ?: host.instance, lanReported = reported ?: host.lanReported)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // 写不下去（盘满了之类）不碍这次连接，下次连上再记
         }
     }
 
@@ -278,6 +365,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                 product = result.product?.name,
                 lan = link.lan,
                 relays = link.relays,
+                instance = result.instance,
             )
             store.save(host, HostSecrets(result.token, link.relayKey))
         } finally {
@@ -285,7 +373,13 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         }
     }
 
-    private fun routesFor(lan: List<String>, relayOrigins: List<String>, relayHostId: String?, relayKey: String?): RouteTransport =
+    private fun routesFor(
+        lan: List<String>,
+        relayOrigins: List<String>,
+        relayHostId: String?,
+        relayKey: String?,
+        instance: () -> String? = { null },
+    ): RouteTransport =
         RouteTransport(
             lanUrls = lan,
             relays = if (relayHostId != null && relayKey != null) {
@@ -293,6 +387,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
             } else {
                 emptyList()
             },
+            instance = instance,
         )
 
     private fun hostLabel(link: PairingLink): String =
@@ -304,17 +399,37 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
 
     // ── 列表与详情 ────────────────────────────────────────────────────────
 
-    fun refreshChats() {
+    fun refreshChats() = refreshChats(announce = false)
+
+    /** [announce]：断线重连后调。断开那会儿跑完的对话没收到推送，补一条提醒 */
+    private fun refreshChats(announce: Boolean) {
         val api = api ?: return
         scope.launch {
             _chatsLoading.value = true
             try {
-                _chats.value = api.chats()
-                if (_link.value != LinkState.Online && events == null) _link.value = LinkState.Online
+                val wasRunning = if (announce) _chats.value.filter { it.running }.map { it.id }.toSet() else emptySet()
+                val list = api.chats()
+                // 读的这会儿换了电脑：这份不是现在这台的
+                if (this@Remote.api !== api) return@launch
+                _chats.value = list
+                list.filter { it.id in wasRunning && !it.running }.forEach { finished ->
+                    val last = runCatching { api.chat(finished.id).messages.lastOrNull() }.getOrNull()
+                    _alerts.tryEmit(Alert.Finished(finished.id, failed = last?.outcome == "error", message = null))
+                }
+                if (events == null) {
+                    // 推送没连着却读通了：该连的话马上连（下拉刷新就等于手动重试），不该连就只标在线。
+                    // 之前标着「令牌不认」的也一样：这次带着令牌读通了，说明令牌是好的
+                    if (wantEvents.value) {
+                        retry = 0
+                        connectEvents()
+                    } else {
+                        _link.value = LinkState.Online
+                    }
+                }
             } catch (error: Exception) {
-                onFailure(error)
+                if (this@Remote.api === api) onFailure(error)
             } finally {
-                _chatsLoading.value = false
+                if (this@Remote.api === api) _chatsLoading.value = false
             }
         }
     }
@@ -367,6 +482,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         scope.launch {
             try {
                 val detail = api.chat(chatId)
+                if (this@Remote.api !== api) return@launch
                 val last = detail.messages.lastOrNull()
                 val typing = last?.status == "typing"
                 val current = stateOf(chatId).value
@@ -409,6 +525,7 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
                     }
                 }
             } catch (error: Exception) {
+                if (this@Remote.api !== api) return@launch
                 stateOf(chatId).update { it.copy(loaded = true, error = error.message) }
                 onFailure(error)
             }
@@ -704,7 +821,20 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     fun titleOf(chatId: String): String? = _chats.value.firstOrNull { it.id == chatId }?.title
 
     private fun onFailure(error: Exception) {
-        if (error is RemoteError && error.unauthorized) _link.value = LinkState.Unauthorized
+        if (error is RemoteError && error.unauthorized) {
+            _link.value = LinkState.Unauthorized
+        } else if (error is IOException && events == null && _link.value == LinkState.Online) {
+            // 推送没连着时（后台提醒关着、人在后台）靠请求的成败知道还连不连得上
+            _link.value = offlineState((error as? RouteClosed)?.code ?: 1006)
+        }
+    }
+
+    private fun offlineState(code: Int): LinkState = when {
+        network.value == null -> LinkState.NoNetwork
+        code == 4404 -> LinkState.HostOffline
+        code == 4402 -> LinkState.Quota
+        code == 4029 -> LinkState.Full
+        else -> LinkState.Offline
     }
 
     // ── 推送 ──────────────────────────────────────────────────────────────
@@ -712,40 +842,64 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     private fun connectEvents() {
         val transport = transport ?: return
         val token = secrets?.token ?: return
-        if (events != null) return
-        _link.value = LinkState.Connecting
-        val listener = object : EventsListener {
-            override fun onOpen() {
-                handle?.send("""{"type":"auth","token":${JsonPrimitive(token)}}""")
-            }
+        // 回前台、换网、退避到点可能同时来：一次只开一条，回调里也只认现在这条
+        synchronized(eventsLock) {
+            if (events != null) return
+            _link.value = LinkState.Connecting
+            val listener = object : EventsListener {
+                var handle: EventsHandle? = null
 
-            override fun onMessage(text: String) {
-                val event = runCatching { json.decodeFromString<RunEvent>(text) }.getOrNull() ?: return
-                onEvent(event)
-            }
+                private fun mine(): EventsHandle? = synchronized(eventsLock) { handle?.takeIf { events === it } }
 
-            override fun onClosed(code: Int) {
-                if (events !== handle) return
-                events = null
-                if (code == 4003) {
-                    _link.value = LinkState.Unauthorized
-                    return
+                override fun onOpen() {
+                    mine()?.send("""{"type":"auth","token":${JsonPrimitive(token)}}""")
                 }
-                _link.value = LinkState.Offline
+
+                override fun onMessage(text: String) {
+                    if (mine() == null) return
+                    val event = runCatching { json.decodeFromString<RunEvent>(text) }.getOrNull() ?: return
+                    onEvent(event)
+                }
+
+                override fun onClosed(code: Int) {
+                    synchronized(eventsLock) {
+                        if (handle == null || events !== handle) return
+                        events = null
+                    }
+                    watchdog?.cancel()
+                    if (code == 4003) {
+                        _link.value = LinkState.Unauthorized
+                        return
+                    }
+                    _link.value = offlineState(code)
+                    scheduleReconnect()
+                }
+            }
+            val answeredBefore = transport.answered()
+            val handle = transport.openEvents(listener)
+            listener.handle = handle
+            events = handle
+            watchdog?.cancel()
+            watchdog = scope.launch {
+                delay(CONNECT_TIMEOUT_MS)
+                // 一直等不到 ready（帧丢了、电脑那头卡住）：别一直挂着「连接中」，换条路再来
+                val stuck = synchronized(eventsLock) {
+                    (events === handle && _link.value == LinkState.Connecting).also { if (it) events = null }
+                }
+                if (!stuck) return@launch
+                handle.close()
+                // 这么久里路上一个回音都没有：当它断了。有请求答上来过就只是推送没连上，在传的东西不打断
+                if (transport.answered() == answeredBefore) transport.reset() else transport.refresh()
+                _link.value = offlineState(1006)
                 scheduleReconnect()
             }
-
-            var handle: EventsHandle? = null
         }
-        val handle = transport.openEvents(listener)
-        listener.handle = handle
-        events = handle
     }
 
     private fun disconnectEvents() {
         reconnectJob?.cancel()
-        val handle = events
-        events = null
+        watchdog?.cancel()
+        val handle = synchronized(eventsLock) { events.also { events = null } }
         handle?.close()
     }
 
@@ -758,14 +912,71 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
         }
     }
 
+    /**
+     * 马上重新连一遍，不等退避。[hard]：手机换了网，旧的路肯定不通，上面在等的请求也一并断掉。
+     * 否则（回到前台、问了没回音）只是可能不通：路空着才重新挑，传到一半的文件不打断。
+     */
+    private fun reconnectNow(hard: Boolean) {
+        val transport = transport ?: return
+        if (hard) transport.reset() else transport.refresh()
+        if (_link.value == LinkState.Unauthorized) {
+            // 电脑说过令牌不认，不反复去撞。带着令牌读一次：读通了说明令牌是好的
+            // （电脑刚启动时会误报一次），[refreshChats] 会接着把推送连上
+            refreshChats()
+            return
+        }
+        retry = 0
+        disconnectEvents()
+        if (wantEvents.value) connectEvents()
+    }
+
+    /**
+     * 回到前台时看着还连着，不一定真连着：系统可能把进程冻过、把网断过，要等心跳超时才报错。
+     * 问一句最轻的，几秒没回音就当它断了，连在等的请求一起断掉重来。
+     *
+     * 路上还有别的请求在等时多给一阵：可能只是在传大文件，这一问排在它后面。这期间有任何一个请求答上来、
+     * 或者推送连上了，路就是好的；一个都没有才断。
+     */
+    private fun verifyLink() {
+        val api = api ?: return
+        val transport = transport ?: return
+        val answeredBefore = transport.answered()
+        val readiesBefore = readies
+        scope.launch {
+            val answer = withTimeoutOrNull(VERIFY_TIMEOUT_MS) {
+                try {
+                    api.info()
+                    true
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            // 答了；或者明确失败了，那条路已经作废，推送会自己重连
+            if (answer != null) return@launch
+            val quiet = { transport.answered() == answeredBefore && readies == readiesBefore }
+            var waited = VERIFY_TIMEOUT_MS
+            while (waited < STALL_TIMEOUT_MS && transport.inFlight() > 0 && quiet()) {
+                delay(1_000)
+                waited += 1_000
+            }
+            if (this@Remote.api === api && quiet() && _link.value != LinkState.Unauthorized) reconnectNow(hard = true)
+        }
+    }
+
     private fun onEvent(event: RunEvent) {
         if (event.type == "ready") {
             retry = 0
+            readies += 1
+            watchdog?.cancel()
             _link.value = LinkState.Online
             // 断开期间推过的都没收到：打开过的对话重新读一遍，正在跑的从电脑给的进度接上
             val open = synchronized(chatStates) { chatStates.filterValues { it.value.loaded }.keys.toList() }
             open.forEach { loadChat(it) }
-            refreshChats()
+            refreshChats(announce = true)
+            // 电脑的局域网地址、中转档位可能变了
+            refreshCapabilities()
             return
         }
         val chatId = event.chatId ?: return
@@ -861,6 +1072,18 @@ class Remote(private val store: HostStore, private val foreground: StateFlow<Boo
     // ── 主机管理 ──────────────────────────────────────────────────────────
 
     fun switchHost(hostId: String) = scope.launch { store.setActive(hostId) }
+
+    private companion object {
+        const val NETWORK_SETTLE_MS = 400L
+        const val CONNECT_TIMEOUT_MS = 25_000L
+        const val VERIFY_TIMEOUT_MS = 5_000L
+
+        /** 路上有请求在等时，最多等这么久没有任何回音就当它断了 */
+        const val STALL_TIMEOUT_MS = 15_000L
+
+        /** 电脑报的局域网地址：`地址:端口` */
+        val LAN_ENDPOINT = Regex("""\d{1,3}(\.\d{1,3}){3}:\d{1,5}""")
+    }
 
     fun forget(hostId: String) = scope.launch { store.remove(hostId) }
 }

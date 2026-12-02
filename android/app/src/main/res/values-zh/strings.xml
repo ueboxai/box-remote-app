@@ -25,6 +25,10 @@
     <string name="link_online">已连接</string>
     <string name="link_connecting">连接中</string>
     <string name="link_offline">已断开</string>
+    <string name="link_no_network">手机没有网络</string>
+    <string name="link_host_offline">电脑不在线</string>
+    <string name="link_quota">本月中转流量已用完</string>
+    <string name="link_full">连接的手机数已达上限</string>
     <string name="link_unauthorized">未授权</string>
     <string name="link_unauthorized_hint">这台设备已在电脑上被移除，请重新配对</string>
 
@@ -113,6 +117,9 @@
     <string name="close">关闭</string>
     <string name="chat_settings">对话设置</string>
     <string name="voice_input">语音输入</string>
+    <string name="voice_stop">停止语音输入</string>
+    <string name="voice_needs_mic">请允许「%1$s」使用麦克风</string>
+    <string name="voice_failed">语音识别失败（%1$d）</string>
     <string name="msg_copy">复制</string>
     <string name="msg_copied">已复制</string>
     <string name="msg_regenerate">重新生成</string>

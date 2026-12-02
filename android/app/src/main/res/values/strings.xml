@@ -25,6 +25,10 @@
     <string name="link_online">Connected</string>
     <string name="link_connecting">Connecting</string>
     <string name="link_offline">Disconnected</string>
+    <string name="link_no_network">No network</string>
+    <string name="link_host_offline">Computer offline</string>
+    <string name="link_quota">Relay data used up this month</string>
+    <string name="link_full">Device limit reached</string>
     <string name="link_unauthorized">Not authorized</string>
     <string name="link_unauthorized_hint">This device was removed on the computer. Pair again</string>
 
@@ -113,6 +117,9 @@
     <string name="close">Close</string>
     <string name="chat_settings">Chat settings</string>
     <string name="voice_input">Voice input</string>
+    <string name="voice_stop">Stop voice input</string>
+    <string name="voice_needs_mic">Allow %1$s to use the microphone</string>
+    <string name="voice_failed">Voice input failed (%1$d)</string>
     <string name="msg_copy">Copy</string>
     <string name="msg_copied">Copied</string>
     <string name="msg_regenerate">Regenerate</string>

@@ -14,19 +14,24 @@ data class Host(
     val scope: String = "read",
     /** 电脑上跑的产品，如 GDBox、UEBox；老版本电脑不报就是 null */
     val product: String? = null,
-    /** 局域网候选地址（`http://地址:端口`），连接时先试这些，都不通再走中转 */
+    /** 配对链接里带来的局域网地址（`http://地址:端口`）。用户可能手改过（域名、VPN 地址），一直留着 */
     val lan: List<String> = emptyList(),
     /** 电脑同时连着的其余中转；和 [baseUrl] 一起比，挑通得快的 */
     val relays: List<String> = emptyList(),
     val pairedAt: Long = System.currentTimeMillis(),
+    /** 电脑报的标识，重启不变；试局域网地址时对一下是不是这一台。老版本电脑不报就是 null */
+    val instance: String? = null,
+    /** 电脑连上后自己报的局域网地址；每报一次整份换掉，电脑换了地址就跟着换 */
+    val lanReported: List<String> = emptyList(),
 ) {
     val viaRelay: Boolean get() = relayHostId != null
 
     /** 能试的中转：[baseUrl] 在前 */
     val relayOrigins: List<String> get() = if (viaRelay) (listOf(baseUrl) + relays).distinct() else emptyList()
 
-    /** 局域网能试的地址：老数据只有 baseUrl */
-    val lanUrls: List<String> get() = lan.ifEmpty { if (viaRelay) emptyList() else listOf(baseUrl) }
+    /** 局域网能试的地址：电脑现在报的在前，配对时带来的在后。老数据只有 baseUrl */
+    val lanUrls: List<String>
+        get() = (lanReported + lan.ifEmpty { if (viaRelay) emptyList() else listOf(baseUrl) }).distinct()
     val canOperate: Boolean get() = scope == "operate"
 
     /**
@@ -162,6 +167,10 @@ data class HostInfo(
     val product: Product? = null,
     val host: String? = null,
     val features: List<String> = emptyList(),
+    /** 电脑的标识，见 [Host.instance] */
+    val instance: String? = null,
+    /** 电脑现在能直连的局域网地址（`地址:端口`）；没开局域网是空的，老版本电脑不报是 null */
+    val lan: List<String>? = null,
 )
 
 @Serializable
@@ -218,6 +227,7 @@ data class PairResponse(
     val host: String? = null,
     val protocol: Int = 1,
     val product: Product? = null,
+    val instance: String? = null,
 )
 
 @Serializable

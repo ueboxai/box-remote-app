@@ -26,6 +26,7 @@ import ai.uebox.rebox.ui.components.RbIcons
 import ai.uebox.rebox.ui.components.Hairline
 import ai.uebox.rebox.ui.components.IconAction
 import ai.uebox.rebox.ui.components.LinkBadge
+import ai.uebox.rebox.ui.components.settledLink
 import ai.uebox.rebox.ui.components.Markdown
 import ai.uebox.rebox.ui.components.Pill
 import ai.uebox.rebox.ui.components.pressable
@@ -34,7 +35,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.combinedClickable
@@ -125,7 +125,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val host by remote.host.collectAsStateWithLifecycle()
-    val link by remote.link.collectAsStateWithLifecycle()
+    val link = settledLink(remote.link.collectAsStateWithLifecycle().value)
     val empty = remember { MutableStateFlow(ChatState(loaded = true)) }
     val state by (chatId?.let { remote.chat(it) } ?: empty).collectAsState()
     val chats by remote.chats.collectAsStateWithLifecycle()
@@ -145,17 +145,8 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val copiedText = stringResource(R.string.msg_copied)
-    // 手机自带的语音识别。没有的手机（一些国内机型）就不显示麦克风
-    val voiceIntent = remember {
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
-    }
-    val canVoice = remember { voiceIntent.resolveActivity(context.packageManager) != null }
-    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!heard.isNullOrBlank()) draft = if (draft.isBlank()) heard else "$draft $heard"
-    }
+    // 手机没有语音识别服务时是 null，不显示麦克风
+    val voice = rememberVoiceInput(draft, onText = { draft = it }, onError = { toast = it })
 
     // 附件：选好就开始传，传完才能发
     val attachments = remember(chatId) { mutableStateListOf<Attachment>() }
@@ -288,6 +279,16 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
     LaunchedEffect(chatId == null) { if (chatId == null) remote.reloadOptions() }
     // 一轮跑完，设置可能在桌面上被改过
     LaunchedEffect(state.running) { if (!state.running) chatId?.let(remote::loadSettings) }
+    // 新对话刚建好时电脑上可能还读不到设置，读不到就隔一会儿再读，不然这一轮跑完之前顶栏都没有设置按钮
+    val settingsMissing = chatId != null && state.settings == null
+    LaunchedEffect(chatId, settingsMissing) {
+        if (!settingsMissing) return@LaunchedEffect
+        repeat(20) {
+            kotlinx.coroutines.delay(1_500)
+            if (state.settings != null) return@LaunchedEffect
+            chatId?.let(remote::loadSettings)
+        }
+    }
 
     // 有新内容就滚到底（列表是倒序的，0 就是最底下）
     val itemCount = state.messages.size + state.pending.size + if (state.running) 1 else 0
@@ -315,6 +316,7 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
             return
         }
         val files = attachments.toList()
+        voice?.cancel?.invoke()
         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
         sending = true
         scope.launch {
@@ -569,11 +571,8 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                     null
                 },
                 canSend = attachments.isNotEmpty(),
-                onVoice = if (canVoice) {
-                    { voice.launch(voiceIntent) }
-                } else {
-                    null
-                },
+                onVoice = voice?.toggle,
+                listening = voice?.listening == true,
                 value = draft,
                 onValueChange = { draft = it },
                 running = state.running && chatId != null,
@@ -1135,6 +1134,7 @@ private fun Composer(
     autoFocus: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     onVoice: (() -> Unit)? = null,
+    listening: Boolean = false,
     top: (@Composable () -> Unit)? = null,
     canSend: Boolean = false,
     focusSignal: Int = 0,
@@ -1190,15 +1190,22 @@ private fun Composer(
                     }
                 },
             )
-            if (onVoice != null && value.isBlank() && !canSend) {
+            // 听的时候字会边说边填进来，麦克风要一直留着好点停
+            if (onVoice != null && (listening || (value.isBlank() && !canSend))) {
                 Box(
                     Modifier
                         .size(44.dp)
                         .clip(CircleShape)
+                        .background(if (listening) colors.dangerTint else androidx.compose.ui.graphics.Color.Transparent)
                         .pressable(onClick = onVoice),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(RbIcons.Mic, stringResource(R.string.voice_input), Modifier.size(21.dp), tint = colors.textSecondary)
+                    Icon(
+                        RbIcons.Mic,
+                        stringResource(if (listening) R.string.voice_stop else R.string.voice_input),
+                        Modifier.size(21.dp),
+                        tint = if (listening) colors.danger else colors.textSecondary,
+                    )
                 }
             }
             val showStop = running && value.isBlank() && !canSend

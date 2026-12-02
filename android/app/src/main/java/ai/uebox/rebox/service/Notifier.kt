@@ -37,10 +37,30 @@ class Notifier(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val manager = NotificationManagerCompat.from(context)
 
+    /**
+     * 这次在后台期间已经弹过通知的审批、反问。重连后电脑会把还没处理的重发一遍，不能每连一次响一次。
+     * 只记真的弹过的：在前台时到的那些没弹过通知，之后退到后台、电脑补发时要弹
+     */
+    private val notified = mutableSetOf<String>()
+
     fun start() {
         createChannels()
         scope.launch {
-            remote.alerts.collect { alert -> if (!foreground.value || alert is Alert.Settled) show(alert) }
+            remote.alerts.collect { alert ->
+                val pendingId = when (alert) {
+                    is Alert.Approval -> alert.event.toolCallId
+                    is Alert.Question -> alert.event.toolCallId
+                    else -> null
+                }
+                when {
+                    alert is Alert.Settled -> {
+                        notified.remove(alert.toolCallId)
+                        show(alert)
+                    }
+                    foreground.value -> Unit
+                    pendingId == null || notified.add(pendingId) -> show(alert)
+                }
+            }
         }
         // 前台服务只能在界面可见时起（Android 12 起后台不许起），所以开着后台提醒就一直挂着，
         // 不等退到后台再起
@@ -56,7 +76,12 @@ class Notifier(
         }
         // 回到前台时把提醒收掉：界面上已经能看到
         scope.launch {
-            foreground.collect { if (it) manager.cancelAll() }
+            foreground.collect {
+                if (it) {
+                    manager.cancelAll()
+                    notified.clear()
+                }
+            }
         }
     }
 
@@ -117,6 +142,8 @@ class Notifier(
                     .setContentText("${alert.event.toolName.orEmpty()} · $title")
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    // 重连后电脑会把还在等的补发一遍：同一条只响一次
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setContentIntent(openChat(alert.chatId, id.hashCode()))
                     .apply {
@@ -140,6 +167,7 @@ class Notifier(
                         .setStyle(NotificationCompat.BigTextStyle().bigText(question.ifBlank { title }))
                         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setOnlyAlertOnce(true)
                         .setAutoCancel(true)
                         .setContentIntent(openChat(alert.chatId, id.hashCode()))
                         .build(),

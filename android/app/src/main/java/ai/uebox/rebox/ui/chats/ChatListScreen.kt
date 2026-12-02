@@ -12,6 +12,7 @@ import ai.uebox.rebox.ui.components.LinkDot
 import ai.uebox.rebox.ui.components.PulseDot
 import ai.uebox.rebox.ui.components.pressable
 import ai.uebox.rebox.ui.components.relativeTime
+import ai.uebox.rebox.ui.components.settledLink
 import ai.uebox.rebox.ui.theme.Rb
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -55,9 +56,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,7 +99,7 @@ fun ChatListScreen(
     val remote = ReboxApp.instance.remote
     val colors = Rb.colors
     val host by remote.host.collectAsStateWithLifecycle()
-    val link by remote.link.collectAsStateWithLifecycle()
+    val link = settledLink(remote.link.collectAsStateWithLifecycle().value)
     val chats by remote.chats.collectAsStateWithLifecycle()
     val loading by remote.chatsLoading.collectAsStateWithLifecycle()
     val features by remote.features.collectAsStateWithLifecycle()
@@ -173,14 +174,15 @@ fun ChatListScreen(
                 } else {
                     BrandMark(20.dp)
                     Spacer(Modifier.width(10.dp))
-                    val alpha by animateFloatAsState(if (collapsed) 1f else 0f, label = "title")
+                    // 在绘制阶段读透明度：渐变的每一帧不用重组整个页面
+                    val alpha = animateFloatAsState(if (collapsed) 1f else 0f, label = "title")
                     Text(
                         stringResource(R.string.chats_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.text,
                         modifier = Modifier
                             .weight(1f)
-                            .alpha(alpha),
+                            .graphicsLayer { this.alpha = alpha.value },
                     )
                     IconAction(RbIcons.Search, stringResource(R.string.search_hint), { searching = true })
                     IconAction(RbIcons.Sliders, stringResource(R.string.settings), onSettings)
@@ -221,7 +223,7 @@ fun ChatListScreen(
                             )
                         }
                     }
-                    items(visible, key = { it.id }) { chat ->
+                    items(visible, key = { it.id }, contentType = { "chat" }) { chat ->
                         val row = @Composable {
                             ChatRow(
                                 chat,
@@ -388,6 +390,8 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
 private fun SwipeToArchive(onArchive: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val colors = Rb.colors
     val state = rememberSwipeToDismissBoxState()
+    // 没在滑的行不排背景里的图标和字
+    val swiping by remember(state) { derivedStateOf { state.dismissDirection != SwipeToDismissBoxValue.Settled } }
     SwipeToDismissBox(
         state = state,
         modifier = modifier,
@@ -401,10 +405,12 @@ private fun SwipeToArchive(onArchive: () -> Unit, modifier: Modifier = Modifier,
                     .padding(horizontal = 24.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(RbIcons.Archive, null, Modifier.size(20.dp), tint = colors.textSecondary)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.chat_archive), style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+                if (swiping) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(RbIcons.Archive, null, Modifier.size(20.dp), tint = colors.textSecondary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.chat_archive), style = MaterialTheme.typography.labelLarge, color = colors.textSecondary)
+                    }
                 }
             }
         },
@@ -532,6 +538,8 @@ private fun RepairBanner(onRepair: () -> Unit) {
     }
 }
 
+private const val PREVIEW_CHARS = 160
+
 @Composable
 private fun ChatRow(chat: ChatSummary, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val colors = Rb.colors
@@ -563,7 +571,8 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit, onLongClick: (() -> 
             if (!chat.preview.isNullOrBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    chat.preview,
+                    // 只显示两行，长预览不整段拿去排版
+                    remember(chat.preview) { chat.preview.take(PREVIEW_CHARS) },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textMuted,
                     maxLines = 2,

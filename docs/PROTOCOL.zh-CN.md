@@ -45,7 +45,8 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 - 配对码：8 位，字符取自 `ABCDEFGHJKMNPQRSTUVWXYZ23456789`。10 分钟内有效，用一次就作废。
 - `hostId`：`[A-Za-z0-9_-]{22,64}`，主机自己生成，重启后不变。
 - `lan`（可选）：主机的其他局域网地址，`地址:端口`，逗号分隔，最可能连通的在前。客户端并行试所有地址
-  （`GET /rc/info`，短超时），用最先应答的那个，都不通再走中转。每次重连都应重新试，手机回到家就能换回局域网。
+  （`GET /rc/info`，短超时），用最先应答的那个。中转应同时试，不要等局域网超时了再试；局域网通了仍优先用局域网。
+  每次重连、手机换了网都应重新挑，手机回到家就能换回局域网。主机在 `/rc/info` 里报了 `lan` 时，把它排在这份列表前面一起试（见 3.1）。
 - `relays`（可选，只在中转链接里）：主机同时连着的其余中转，写成 `https://relay.example.com` 这样的地址，逗号分隔。见 6.5。
 - 密钥：32 个随机字节，base64url 无填充。放在链接的 **`#` 后面**，浏览器不会把它发给中转。
   它就是中转通道的端到端密钥（第 6 节）。
@@ -63,13 +64,20 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team", "goal", "changes"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team", "goal", "changes"],
+  "instance": "pZ3kq0cV8sJx1LhA",
+  "lan": ["192.168.1.5:17880"]
 }
 ```
 
 - `product.id`：桌面应用稳定的小写标识；`product.name`：显示名。
 - `host`：电脑名，显示给用户看。
 - `features`：主机支持的可选能力（见 3.5），客户端按它隐藏不支持的操作。
+- `instance`（可选）：这台电脑上这个应用的标识，重启不变，不能让人反推出 `hostId`。客户端知道它之后，
+  试局域网地址时发现 `/rc/info` 报的不是它，就不用这个地址：那个地址已经是别的电脑了。
+- `lan`（可选）：主机此刻能直连的局域网地址，`地址:端口`；没开局域网是空数组。客户端把它记下来，
+  和配对链接里的那份一起试、新报的在前，电脑换了地址也找得回来。每次报了就换掉上一次报的；
+  配对链接里的那份不要丢，里面可能有用户手改进去的域名、VPN 地址，主机自己报不出来。
 - 经中转时主机还可能给 `tier`（`free` 或 `plan`），免费档再给 `upgradeUrl`，并从 `features` 里去掉费流量的能力（见 6.4）。
 
 ### 3.2 配对
@@ -187,7 +195,7 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 `GET /rc/chats/<id>/settings`：这条对话的 `model`、`approvalMode`、`thinkingLevel`、当前模型支持的 `thinkingLevels`
 （含 `auto`）、`project`。
 
-有能力 `skills` 时，`/rc/options` 还带 `"skills": [{ "name", "description" }]`，是电脑上开着的技能。消息里写 `$<名字>` 就用上它。消息以 `/goal ` 或 `/team ` 开头时进入目标模式或团队模式，和桌面上一样。
+有能力 `skills` 时，`/rc/options` 还带 `"skills": [{ "name", "label"?, "description" }]`，是电脑上开着的技能。`label` 和 `description` 按电脑上的界面语言给，没有 `label` 就显示 `name`。消息里写 `$<名字>` 就用上它。消息以 `/goal ` 或 `/team ` 开头时进入目标模式或团队模式，和桌面上一样。
 
 有能力 `compact` 时，对话设置里还带 `"contextUsage": { "tokens": 168400, "contextWindow": 200000 }`（还没跑过是 `null`），`POST /rc/chats/<id>/compact`（`operate`）压缩上下文，回 `{ "tokensBefore", "tokensAfter", "contextWindow" }`；没压成时回 `409`，`error` 是 `busy`、`empty`、`too-short`、`already-compact`、`summary-failed` 或 `error`。
 
@@ -288,6 +296,10 @@ WebSocket 连 `GET /rc/events`。
 
 收到 `done`、`stopped`、`error` 后，用 `GET /rc/chats/<id>` 重新拉一次拿最终消息。
 还在等的审批和提问也会在 `pending` 里返回，晚连上的客户端也看得到。
+`ready` 之后主机还会把所有对话里还在等的 `approval`、`question` 补发一遍，断过线的客户端照样能提醒用户；
+客户端要能收同一个 `toolCallId` 两次。
+
+主机每隔一阵（约 30 秒）ping 一次每条连接，上一次没回音的直接断开。客户端也应这样做，断了按退避重连。
 
 ## 5. 主机的安全要求
 
@@ -320,6 +332,10 @@ WebSocket 连 `GET /rc/events`。
 | 4009   | 这个 `hostId` 被别的凭据占着           |
 | 4010   | 同一 `hostId` 的新连接把它顶掉了       |
 | 4029   | 这个凭据下的主机太多                   |
+
+`4003`、`4010`、`4029` 之后主机应慢慢重试（约一分钟一次）：马上重连也连不上，`4010` 之后马上重连还会让两个实例互相顶个没完。
+主机应 ping 中转，没回音就重连：睡过一觉的电脑看不到连接断开。中转每隔一阵（约 30 秒）ping 一次主机和客户端，
+上一次没回音的直接断开，消失的那一头不再占名额。
 
 之后：
 
@@ -361,6 +377,7 @@ AES-256-GCM。密钥是配对链接里 32 字节的 `k`，每帧随机 12 字节
 - `req` 是对主机接口的 HTTP 请求。只转发以 `/rc/` 开头的路径，请求头只透传 `authorization`。`body` 是原始 JSON 字符串。
 - `res` 回的是二进制（图）时带 `encoding: "base64"` 和 `contentType`，`body` 是 base64 后的字节。中转单帧上限 1MB，所以图要先缩小。
 - `ws-open` 在主机上打开 `/rc/events`；`ws-send` / `ws-msg` 原样传它的消息（第一条就是 `auth`）；`ws-close` 报告它的关闭码。
+- 主机的接口没在运行时，`req` 回 `503 { "error": "unreachable" }`，`ws-open` 回关闭码 `1011` 的 `ws-close`，客户端不用等到超时。
 
 ### 6.4 档位
 

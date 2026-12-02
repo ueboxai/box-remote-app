@@ -50,9 +50,11 @@ the rest in `lan`. Hosts should show the link as a QR code.
 - `CODE` — 8 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Valid for 10 minutes, single use.
 - `hostId` — `[A-Za-z0-9_-]{22,64}`, chosen by the host and stable across restarts.
 - `lan` (optional) — other LAN addresses of the host as `address:port`, comma-separated, best
-  first. Clients probe all of them in parallel (`GET /rc/info` with a short timeout), use the first
-  that answers, and fall back to the relay when none does. They should probe again on each
-  reconnect, so a phone that comes home switches back to the LAN.
+  first. Clients probe all of them in parallel (`GET /rc/info` with a short timeout) and use the
+  first that answers. They should try the relays at the same time rather than after the LAN probes
+  time out, and still prefer the LAN when it answers. They should choose again on each reconnect and
+  when the phone's network changes, so a phone that comes home switches back to the LAN. When the
+  host reports `lan` in `/rc/info`, those addresses are tried too, ahead of this list (3.1).
 - `relays` (optional, relay links only) — other relays the host is connected to, as origins
   (`https://relay.example.com`), comma-separated. See 6.5.
 - `key` — 32 random bytes, base64url without padding. It is in the URL **fragment**, so browsers
@@ -72,13 +74,23 @@ users without the app can still get in. Rebox parses the link instead.
   "protocol": 1,
   "product": { "id": "gdbox", "name": "GDBox", "version": "0.1.0" },
   "host": "DESKTOP-J8NONVK",
-  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team", "goal", "changes"]
+  "features": ["newChat", "stop", "approvals", "questions", "settings", "manage", "media", "steer", "rewind", "upload", "outputs", "skills", "compact", "resume", "team", "goal", "changes"],
+  "instance": "pZ3kq0cV8sJx1LhA",
+  "lan": ["192.168.1.5:17880"]
 }
 ```
 
 - `product.id` — stable lowercase id of the desktop app. `product.name` — display name.
 - `host` — the computer's name, shown to the user.
 - `features` — optional capabilities this host supports (see 3.5). Clients hide what's missing.
+- `instance` (optional) — an opaque id for this app on this computer; it survives restarts and must
+  not reveal `hostId`. A client that knows it should ignore a LAN address whose `/rc/info` reports
+  a different one: the address now belongs to another computer.
+- `lan` (optional) — the LAN addresses the host can be reached on right now, as `address:port`;
+  empty when LAN access is off. Clients remember it and try it
+  together with the list from the pairing link, newest report first, so a computer that got a new
+  address is found again. Each report replaces the previous one. The list from the pairing link is
+  kept: it may hold a hostname or VPN address the user typed in, which the host cannot report.
 - Over a relay, the host may also return `tier` (`free` or `plan`) and, on `free`, an `upgradeUrl`.
   It may then leave costly features out of `features` (see 6.4).
 
@@ -241,8 +253,9 @@ the desktop as if typed there.
 }
 ```
 
-With feature `skills`, `/rc/options` also has `"skills": [{ "name", "description" }]`, the skills
-enabled on the host. Writing `$<name>` in a message uses that skill. A message starting with
+With feature `skills`, `/rc/options` also has `"skills": [{ "name", "label"?, "description" }]`, the skills
+enabled on the host. `label` and `description` follow the host's UI language; show `name` when there is no `label`.
+Writing `$<name>` in a message uses that skill. A message starting with
 `/goal ` or `/team ` starts goal or team mode, the same as on the desktop.
 
 With feature `compact`, the chat settings also have
@@ -361,7 +374,12 @@ and `team-activity` for every step a member takes. Team runs never ask for tool 
 
 After `done`, `stopped` or `error`, reload the chat with `GET /rc/chats/<id>` to get the final
 messages. Approvals and questions still waiting are also returned in `pending`, so a client that
-connects late sees them.
+connects late sees them. Right after `ready` the host also sends every `approval` and `question`
+that is still waiting, in any chat, so a client that was disconnected can still alert the user;
+clients must accept the same `toolCallId` twice.
+
+The host pings each connection (about every 30 seconds) and drops one that did not answer the
+previous ping. Clients should do the same, and reconnect with backoff.
 
 ## 5. Security requirements for hosts
 
@@ -397,6 +415,12 @@ a shared secret) and replies `{ "t": "ready", "tier", "used", "limit" }` (see 6.
 | 4009 | `hostId` is held by another credential                      |
 | 4010 | Replaced by a newer connection with the same `hostId`        |
 | 4029 | Too many hosts for this credential                          |
+
+After `4003`, `4010` and `4029` the host should retry slowly (about once a minute): retrying at once
+cannot succeed, and after `4010` two instances would keep replacing each other. The host should ping
+the relay and reconnect when a ping goes unanswered; a computer that slept does not see its
+connection close. The relay pings hosts and clients (about every 30 seconds) and drops any that did
+not answer the previous ping, so a peer that vanished stops holding a slot.
 
 Then:
 
@@ -446,6 +470,8 @@ The plaintext is a JSON object with a `kind`:
   bytes base64-encoded in `body`. Relays cap a frame at 1 MB, which is why images are scaled down.
 - `ws-open` opens `/rc/events` on the host; `ws-send` / `ws-msg` carry its messages unchanged
   (starting with the `auth` message); `ws-close` reports its close code.
+- When the host API is not running, the host answers `req` with `503 { "error": "unreachable" }` and
+  `ws-open` with `ws-close` code `1011`, so the client does not wait for a timeout.
 
 ### 6.4 Tiers
 
