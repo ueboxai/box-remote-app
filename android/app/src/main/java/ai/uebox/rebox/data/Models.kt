@@ -131,7 +131,7 @@ data class RemoteOptions(
 
 /** 电脑上开着的技能：消息里写 `$名字` 就用上它 */
 @Serializable
-data class SkillRef(val name: String, val description: String = "")
+data class SkillRef(val name: String, val label: String? = null, val description: String = "")
 
 /** 上下文用量（token） */
 @Serializable

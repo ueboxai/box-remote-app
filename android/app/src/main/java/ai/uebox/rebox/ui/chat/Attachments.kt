@@ -1,6 +1,8 @@
 package ai.uebox.rebox.ui.chat
 
 import ai.uebox.rebox.data.SkillRef
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.font.FontFamily
 import ai.uebox.rebox.R
 import ai.uebox.rebox.core.Attachment
@@ -25,6 +27,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +52,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +69,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -97,17 +103,32 @@ fun AttachSheet(
             )
         },
     ) {
-        val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.75f
+        val screenHeight = LocalConfiguration.current.screenHeightDp
+        val density = LocalDensity.current
+        val ime = WindowInsets.ime
+        // 横屏、分屏时屏幕矮，键盘弹出来时剩下的也矮：上面几行就把高度占完了，
+        // 单独滚的技能列表一行都露不出来。这时整块一起滚
+        val short by remember(screenHeight, density, ime) {
+            derivedStateOf { screenHeight - ime.getBottom(density) / density.density < SHORT_SCREEN_DP }
+        }
         var query by rememberSaveable { mutableStateOf("") }
         val shown = remember(skills, query) {
             val q = query.trim()
-            if (q.isEmpty()) skills
-            else skills.filter { it.name.contains(q, ignoreCase = true) || it.description.contains(q, ignoreCase = true) }
+            if (q.isEmpty()) {
+                skills
+            } else {
+                // 列表上显示的是 label，搜的时候也要认它
+                skills.filter { skill ->
+                    listOf(skill.label.orEmpty(), skill.name, skill.description).any { it.contains(q, ignoreCase = true) }
+                }
+            }
         }
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = maxHeight)
+                .then(
+                    if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier.heightIn(max = screenHeight.dp * 0.75f),
+                )
                 .navigationBarsPadding(),
         ) {
             if (canAttach) {
@@ -134,24 +155,17 @@ fun AttachSheet(
                 if (skills.size > SKILL_SEARCH_MIN) {
                     SkillSearch(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 }
-                LazyColumn(
-                    Modifier.weight(1f, fill = false),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
-                    items(shown) { skill ->
-                        InsertRow(RbIcons.Spark, skill.label ?: skill.name, detail = skill.description.takeIf { it.isNotBlank() }) {
-                            onInsert("\$${skill.name}")
-                        }
-                    }
-                    if (shown.isEmpty()) {
-                        item {
-                            Text(
-                                stringResource(R.string.skills_search_empty),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textMuted,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
-                            )
-                        }
+                if (short) {
+                    shown.forEach { SkillRow(it, onInsert) }
+                    if (shown.isEmpty()) SkillsEmpty()
+                    Spacer(Modifier.height(16.dp))
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f, fill = false),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                    ) {
+                        items(shown) { SkillRow(it, onInsert) }
+                        if (shown.isEmpty()) item { SkillsEmpty() }
                     }
                 }
             } else {
@@ -163,6 +177,26 @@ fun AttachSheet(
 
 /** 技能多于这个数才出搜索框 */
 private const val SKILL_SEARCH_MIN = 6
+
+/** 屏幕（扣掉键盘）矮于这个高度（dp）时面板整块滚动 */
+private const val SHORT_SCREEN_DP = 600
+
+@Composable
+private fun SkillRow(skill: SkillRef, onInsert: (String) -> Unit) {
+    InsertRow(RbIcons.Spark, skill.label ?: skill.name, detail = skill.description.takeIf { it.isNotBlank() }) {
+        onInsert("\$${skill.name}")
+    }
+}
+
+@Composable
+private fun SkillsEmpty() {
+    Text(
+        stringResource(R.string.skills_search_empty),
+        style = MaterialTheme.typography.bodyMedium,
+        color = Rb.colors.textMuted,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+    )
+}
 
 @Composable
 private fun SkillSearch(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
