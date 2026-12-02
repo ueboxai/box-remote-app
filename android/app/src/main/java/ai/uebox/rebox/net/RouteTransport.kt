@@ -209,10 +209,15 @@ class RouteTransport(
             withTimeoutOrNull(relayProbeMs) {
                 coroutineScope {
                     val probes = candidates.map { transport -> async { transport to probeRelay(transport) } }
-                    winner = first(probes) { (transport, failure) ->
+                    winner = first<Pair<Transport, Int?>, Any>(probes) { (transport, failure) ->
                         if (failure != null && failure != 1006) code = failure
-                        transport.takeIf { failure == null }
-                    }
+                        when (failure) {
+                            null -> transport
+                            // 电脑答了，答的是错：换哪台中转都是同一台电脑，不用再等别的
+                            HOST_ERROR -> HOST_ERROR
+                            else -> null
+                        }
+                    } as? Transport
                 }
                 finished = true
             }
@@ -224,9 +229,9 @@ class RouteTransport(
         }
     }
 
-    /** 通了回 null，不通回关闭码 */
+    /** 通了回 null，不通回关闭码。经中转问到了电脑、它却没好好答（它那头的服务没在跑、被别的程序顶了）回 [HOST_ERROR] */
     private suspend fun probeRelay(transport: Transport): Int? = try {
-        if (transport.request("GET", "/rc/info", null, null).status in 200..299) null else 1006
+        if (transport.request("GET", "/rc/info", null, null).status in 200..299) null else HOST_ERROR
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -352,6 +357,9 @@ class RouteTransport(
     companion object {
         private const val PROBE_TIMEOUT_MS = 2_500L
         private const val RELAY_PROBE_TIMEOUT_MS = 8_000L
+
+        /** 电脑答了但答的是错。和主机的接口没在运行时推送收到的关闭码是同一个 */
+        private const val HOST_ERROR = 1011
 
         /** 中转先通之后再给局域网的时间 */
         private const val LAN_GRACE_MS = 400L

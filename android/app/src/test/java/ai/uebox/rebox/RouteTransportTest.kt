@@ -34,6 +34,7 @@ class RouteTransportTest {
         val closeCode: Int? = null,
         val breakAfter: Int = Int.MAX_VALUE,
         val hold: CompletableDeferred<Unit>? = null,
+        val status: Int = 200,
     ) : Transport {
         @Volatile var closed = false
         @Volatile var listener: EventsListener? = null
@@ -45,7 +46,7 @@ class RouteTransportTest {
             closeCode?.let { throw RouteClosed(it) }
             if (fails || requests++ >= breakAfter) throw IOException("down")
             if (path != "/rc/info") hold?.await()
-            return HttpResult(200, """{"via":"$name"}""")
+            return HttpResult(status, """{"via":"$name"}""")
         }
 
         override fun openEvents(listener: EventsListener): EventsHandle {
@@ -289,6 +290,34 @@ class RouteTransportTest {
         )
         assertEquals("""{"via":"lan"}""", via(routes))
         assertEquals(1, made.size)
+        routes.close()
+    }
+
+    @Test
+    fun aComputerThatAnswersWithAnErrorFailsAtOnce() = runBlocking {
+        // 经中转问到了电脑，它回 426（它那头的服务被别的程序顶了）。另一台中转连的也是这台电脑，
+        // 不用等它：等的话每次重连都要干挂到探路超时，界面上一直是「连接中」
+        val slow = Fake("slow", delayMs = 5_000)
+        val routes = RouteTransport(
+            lanUrls = listOf("http://192.168.1.5:17880"),
+            relays = listOf({ Fake("broken", delayMs = 30, status = 426) }, { slow }),
+            lanTransport = { Fake("lan") },
+            // 人在外面：局域网地址到点没答
+            lanReachable = {
+                delay(1_000)
+                null
+            },
+        )
+        val started = System.nanoTime()
+        try {
+            routes.request("GET", "/rc/chats", null, "t")
+            fail("the computer answered with an error")
+        } catch (error: RouteClosed) {
+            assertEquals(1011, error.code)
+        }
+        val tookMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue("took $tookMs ms", tookMs < 3_000)
+        assertTrue(slow.closed)
         routes.close()
     }
 
