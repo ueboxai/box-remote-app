@@ -16,6 +16,10 @@
  *
  * 账号分两档：`free`（注册了就有）和 `plan`（有订阅）。档位决定同时在线的主机数、每台主机的手机数和每月流量。
  * 流量按账号、按自然月（UTC）记，两个方向的帧都算；用完后断开该账号所有手机、拒绝新的，主机保持在线并收到 `quota`。
+ *
+ * 主机和手机的连接每隔一阵 ping 一次，下一次 ping 前没回 pong 的直接掐掉。没了信号、换了网、
+ * 合上电脑的那一头不会发 FIN，不掐的话它会一直占着名额：手机换两次网就把免费档的两个名额占满，
+ * 再也连不上；睡着的电脑看着还在线，手机连上去只能干等。
  */
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -67,6 +71,8 @@ export interface RelayOptions {
   /** 单帧上限（字节） */
   maxFrameBytes?: number
   pageTimeoutMs?: number
+  /** 多久 ping 一次主机和手机，默认 30 秒 */
+  pingIntervalMs?: number
   log?: (message: string) => void
 }
 
@@ -137,8 +143,36 @@ export function createRelayServer(options: RelayOptions): Server {
   const maxFrame = options.maxFrameBytes ?? 1024 * 1024
   const pageTimeout = options.pageTimeoutMs ?? 10_000
   const log = options.log ?? (() => undefined)
+  const pingInterval = options.pingIntervalMs ?? PING_INTERVAL_MS
   const hosts = new Map<string, Host>()
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxFrame })
+
+  /** 上一拍 ping 过、还没回 pong 的连接 */
+  const unanswered = new WeakSet<WebSocket>()
+
+  /** 回 false 表示这条连接上一拍就没回音，已经掐掉 */
+  function probe(socket: WebSocket): boolean {
+    if (unanswered.has(socket)) {
+      socket.terminate()
+      return false
+    }
+    unanswered.add(socket)
+    socket.ping()
+    return true
+  }
+
+  function watch(socket: WebSocket): void {
+    socket.on('pong', () => unanswered.delete(socket))
+  }
+
+  /**
+   * 对方发来坏帧（比如帧头声明的长度超过上限）时 ws 会抛 error，没人接就是未捕获异常，整个中转跟着退出。
+   * 谁都能连上来发一帧，所以每条连接一进来就接住；ws 自己会把这条连接关掉。
+   */
+  function guard(socket: WebSocket): WebSocket {
+    socket.on('error', () => undefined)
+    return socket
+  }
 
   const server = createServer((req, res) => void handleHttp(req, res))
 
@@ -194,12 +228,12 @@ export function createRelayServer(options: RelayOptions): Server {
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const path = new URL(req.url ?? '/', 'http://relay').pathname
     if (path === '/relay/host') {
-      wss.handleUpgrade(req, socket, head, (ws) => acceptHost(ws))
+      wss.handleUpgrade(req, socket, head, (ws) => acceptHost(guard(ws)))
       return
     }
     const match = /^\/relay\/c\/([A-Za-z0-9_-]+)$/.exec(path)
     if (match) {
-      wss.handleUpgrade(req, socket, head, (ws) => acceptClient(ws, match[1]))
+      wss.handleUpgrade(req, socket, head, (ws) => acceptClient(guard(ws), match[1]))
       return
     }
     socket.destroy()
@@ -223,6 +257,9 @@ export function createRelayServer(options: RelayOptions): Server {
         return
       }
       const granted = await options.authorize(key).catch(() => null)
+      // 校验 key 的这会儿主机可能已经走了（等不到 ready 自己掐了重连）。照常登记的话会留下一台
+      // 永远不下线的假主机：它的 close 早就发过了，没人来清；还会把主机新连上来的那条当旧的顶掉
+      if (ws.readyState !== ws.OPEN) return
       if (!granted) {
         ws.close(4003, 'unauthorized')
         return
@@ -256,14 +293,21 @@ export function createRelayServer(options: RelayOptions): Server {
 
       // 顺带每半分钟报一次用量（变了才报）
       let reported = usedBy(account)
+      watch(ws)
       const ping = setInterval(() => {
-        ws.ping()
+        if (!probe(ws)) {
+          // 正常会跟着来一个 close；万一没来，这里兜底把它清掉
+          clearInterval(ping)
+          if (hosts.get(hostId) === host) dropHost(hostId, host)
+          return
+        }
+        for (const client of host.clients.values()) probe(client)
         const used = usedBy(account)
         if (used !== reported) {
           reported = used
           send(ws, { t: 'usage', used, limit: limits.monthlyBytes })
         }
-      }, PING_INTERVAL_MS)
+      }, pingInterval)
       ws.on('message', (data) => onHostMessage(host, data))
       ws.on('close', () => {
         clearInterval(ping)
@@ -317,6 +361,7 @@ export function createRelayServer(options: RelayOptions): Server {
     }
     const ch = randomBytes(9).toString('base64url')
     host.clients.set(ch, ws)
+    watch(ws)
     send(host.socket, { t: 'open', ch })
     ws.on('message', (data) => {
       const d = String(data)
