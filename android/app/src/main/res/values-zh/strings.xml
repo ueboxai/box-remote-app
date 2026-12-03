@@ -197,4 +197,16 @@
         <item quantity="other">%d 行没改</item>
     </plurals>
     <string name="diff_truncated">太长，只显示前面一部分</string>
+    <string name="update_available">新版本 %1$s</string>
+    <string name="update_ready">新版本 %1$s 已下载</string>
+    <string name="update_action">更新</string>
+    <string name="update_to">更新到 %1$s</string>
+    <string name="update_install">安装</string>
+    <string name="update_downloading">正在下载 %1$d%%</string>
+    <string name="update_download_failed">下载失败</string>
+    <string name="update_retry">重试</string>
+    <string name="update_check">检查更新</string>
+    <string name="update_checking">正在检查</string>
+    <string name="update_latest">已是最新版本</string>
+    <string name="update_check_failed">检查失败</string>
 </resources>

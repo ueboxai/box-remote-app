@@ -10,6 +10,7 @@ import ai.uebox.rebox.ui.components.IconAction
 import ai.uebox.rebox.ui.components.LinkBadge
 import ai.uebox.rebox.ui.components.LinkDot
 import ai.uebox.rebox.ui.components.PulseDot
+import ai.uebox.rebox.ui.components.UpdateBanner
 import ai.uebox.rebox.ui.components.pressable
 import ai.uebox.rebox.ui.components.relativeTime
 import ai.uebox.rebox.ui.components.settledLink
@@ -245,6 +246,7 @@ fun ChatListScreen(
                     if (link == LinkState.Unauthorized) {
                         item { RepairBanner(onRepair) }
                     }
+                    if (!searching) item(key = "update", contentType = "update") { UpdateBanner() }
                     if (visible.isEmpty() && !loading) {
                         item {
                             Text(

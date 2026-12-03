@@ -7,6 +7,7 @@ import ai.uebox.rebox.data.Host
 import ai.uebox.rebox.ui.components.ButtonKind
 import ai.uebox.rebox.ui.components.RbButton
 import ai.uebox.rebox.ui.components.RbIcons
+import ai.uebox.rebox.ui.components.UpdateRow
 import ai.uebox.rebox.ui.components.IconAction
 import ai.uebox.rebox.ui.components.pressable
 import ai.uebox.rebox.ui.theme.Rb
@@ -126,11 +127,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddHost: () -> Unit) {
             }
 
             Spacer(Modifier.height(40.dp))
-            Text(
-                "Rebox ${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted,
-            )
+            UpdateRow(BuildConfig.VERSION_NAME)
             Spacer(Modifier.height(24.dp))
         }
     }

@@ -6,6 +6,7 @@ import ai.uebox.rebox.ui.pair.PairScreen
 import ai.uebox.rebox.ui.pair.ScanScreen
 import ai.uebox.rebox.ui.settings.SettingsScreen
 import ai.uebox.rebox.ui.theme.Rb
+import ai.uebox.rebox.ui.components.InstallWhenReady
 import ai.uebox.rebox.ui.theme.ReboxTheme
 import android.Manifest
 import android.content.Intent
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ReboxTheme {
                 Box(Modifier.fillMaxSize().background(Rb.colors.page)) {
+                    InstallWhenReady()
                     AppNav(
                         pendingChat = pendingChat,
                         sharedLink = sharedLink,
