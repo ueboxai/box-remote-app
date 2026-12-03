@@ -37,6 +37,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -141,6 +144,35 @@ fun ChatListScreen(
             archived = null
         }
     }
+    var expanded by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var allProjects by rememberSaveable { mutableStateOf(false) }
+
+    fun LazyListScope.chatItems(list: List<ChatSummary>, showProject: Boolean, indent: Boolean = false) {
+        items(list, key = { it.id }, contentType = { "chat" }) { chat ->
+            val row = @Composable {
+                ChatRow(
+                    chat,
+                    showProject = showProject,
+                    indent = indent,
+                    onClick = { onOpenChat(chat.id) },
+                    onLongClick = if (canManage) {
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            acting = chat
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            if (canManage) {
+                SwipeToArchive(onArchive = { archive(chat) }, modifier = Modifier.animateItem()) { row() }
+            } else {
+                Box(Modifier.animateItem()) { row() }
+            }
+        }
+    }
+
     val listState = rememberLazyListState()
     val collapsed by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 40 } }
 
@@ -223,25 +255,37 @@ fun ChatListScreen(
                             )
                         }
                     }
-                    items(visible, key = { it.id }, contentType = { "chat" }) { chat ->
-                        val row = @Composable {
-                            ChatRow(
-                                chat,
-                                onClick = { onOpenChat(chat.id) },
-                                onLongClick = if (canManage) {
-                                    {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        acting = chat
-                                    }
-                                } else {
-                                    null
-                                },
-                            )
+                    val groups = if (query.isBlank()) groupChats(visible) else null
+                    if (groups == null || groups.projects.isEmpty()) {
+                        chatItems(visible, showProject = true)
+                    } else {
+                        chatItems(groups.pinned, showProject = true)
+                        item(key = "section:projects", contentType = "section") {
+                            SectionLabel(stringResource(R.string.sheet_project), Modifier.animateItem())
                         }
-                        if (canManage) {
-                            SwipeToArchive(onArchive = { archive(chat) }, modifier = Modifier.animateItem()) { row() }
-                        } else {
-                            Box(Modifier.animateItem()) { row() }
+                        val shown = if (allProjects) groups.projects else groups.projects.take(PROJECTS_SHOWN)
+                        shown.forEach { group ->
+                            val open = group.name in expanded
+                            item(key = "project:${group.name}", contentType = "project") {
+                                ProjectHeader(
+                                    group,
+                                    open,
+                                    onClick = { expanded = if (open) expanded - group.name else expanded + group.name },
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                            if (open) chatItems(group.chats, showProject = false, indent = true)
+                        }
+                        if (shown.size < groups.projects.size) {
+                            item(key = "projects:more", contentType = "more") {
+                                ShowMore(onClick = { allProjects = true }, modifier = Modifier.animateItem())
+                            }
+                        }
+                        if (groups.rest.isNotEmpty()) {
+                            item(key = "section:chats", contentType = "section") {
+                                SectionLabel(stringResource(R.string.chats_title), Modifier.animateItem())
+                            }
+                            chatItems(groups.rest, showProject = true)
                         }
                     }
                 }
@@ -544,14 +588,80 @@ private fun RepairBanner(onRepair: () -> Unit) {
 
 private const val PREVIEW_CHARS = 160
 
+/** 项目多时先列这么多个，其余点「显示更多」 */
+private const val PROJECTS_SHOWN = 5
+
+/** 项目里的对话缩进到和项目名对齐：20 边距 + 18 图标 + 10 间距 */
+private val INDENT = 48.dp
+
 @Composable
-private fun ChatRow(chat: ChatSummary, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelMedium,
+        color = Rb.colors.textMuted,
+        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun ProjectHeader(group: ProjectGroup, open: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = Rb.colors
+    val turn by animateFloatAsState(if (open) 0f else -90f, label = "chevron")
+    Row(
+        modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(RbIcons.Folder, null, Modifier.size(18.dp), tint = colors.textSecondary)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            group.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (group.running && !open) {
+            Spacer(Modifier.width(8.dp))
+            PulseDot(colors.success, pulsing = true)
+        }
+        Spacer(Modifier.weight(1f))
+        Icon(RbIcons.ChevronDown, null, Modifier.size(18.dp).rotate(turn), tint = colors.textMuted)
+    }
+}
+
+@Composable
+private fun ShowMore(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Text(
+        stringResource(R.string.show_more),
+        style = MaterialTheme.typography.labelLarge,
+        color = Rb.colors.textSecondary,
+        modifier = modifier
+            .fillMaxWidth()
+            .pressable(onClick = onClick)
+            .padding(start = INDENT, end = 20.dp, top = 12.dp, bottom = 12.dp),
+    )
+}
+
+@Composable
+private fun ChatRow(
+    chat: ChatSummary,
+    showProject: Boolean,
+    indent: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
     val colors = Rb.colors
     Row(
         modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(start = if (indent) INDENT else 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
@@ -585,7 +695,7 @@ private fun ChatRow(chat: ChatSummary, onClick: () -> Unit, onLongClick: (() -> 
             }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!chat.project.isNullOrBlank()) {
+                if (showProject && !chat.project.isNullOrBlank()) {
                     Text(chat.project, style = MaterialTheme.typography.labelSmall, color = colors.textSecondary, maxLines = 1)
                 }
                 Text(

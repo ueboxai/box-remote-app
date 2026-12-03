@@ -19,6 +19,7 @@
 
     <string name="chats_title">对话</string>
     <string name="chats_empty">还没有对话</string>
+    <string name="show_more">显示更多</string>
     <string name="chat_new">新对话</string>
     <string name="running">运行中</string>
 
