@@ -4,6 +4,12 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+### Android
+
+- The chat list groups chats by project, like the desktop sidebar: pinned chats first, then projects you can expand, then chats without a project. The first five projects show; tap "Show more" for the rest.
+
 ## [0.1.1] - 2026-12-03
 
 ### Android

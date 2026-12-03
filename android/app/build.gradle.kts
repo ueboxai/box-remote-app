@@ -15,8 +15,8 @@ android {
         applicationId = "ai.uebox.rebox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
     }
 
     // 正式签名的密钥不进仓库：按 REBOX_KEYSTORE_PROPERTIES 指的文件读，默认 ~/.rebox-signing/keystore.properties
