@@ -129,3 +129,59 @@
 "Remove %@?" = "移除 %@？";
 "Full control" = "可操作";
 "View only" = "只读";
+
+/* Attachments */
+"Camera" = "拍照";
+"Photos" = "照片";
+"Files" = "文件";
+"Upload failed" = "上传失败";
+"Files must be under 50 MB" = "文件不能超过 50 MB";
+"Still uploading" = "还在上传";
+"Voice input" = "语音输入";
+"Stop voice input" = "停止语音输入";
+"Voice input failed" = "语音识别失败";
+"Allow Rebox to use the microphone and speech recognition in Settings" = "请在「设置」里允许 Rebox 使用麦克风和语音识别";
+
+/* Outputs and images */
+"Audio" = "音频";
+"Video" = "视频";
+"3D model" = "3D 模型";
+"Share" = "分享";
+"Couldn't save" = "保存失败";
+"Saving originals over the relay needs a Box Plan subscription" = "经中转保存原图需要订阅 Box Plan";
+
+/* Changes and goal */
+"New" = "新建";
+"%lld unchanged lines" = "%lld 行没改";
+"Too long to show in full" = "太长，只显示前面一部分";
+"Done" = "已达成";
+"In progress" = "进行中";
+
+/* Team */
+"%lld people" = "%lld 人";
+"Waiting for %@" = "等 %@ 交活";
+"%lld working" = "%lld 人在干活";
+"Planning" = "制作人在安排";
+"Idle" = "空闲";
+"Passed check" = "验收通过";
+"Failed check" = "验收没过";
+"Check blocked" = "验收卡住";
+"Changed since check" = "通过后又改过";
+"Not returned yet" = "还没交回";
+"Members" = "成员";
+"Board" = "任务板";
+"Work" = "派的活";
+"Working" = "在干活";
+"Waiting for a reply" = "等回复";
+"Assigned: %@" = "接了活：%@";
+"Delivered" = "已交付";
+"Stopped: %@" = "停了：%@";
+"Editing %@" = "改 %@";
+"Reading %@" = "看 %@";
+"Running the game" = "运行游戏";
+"Checking the project" = "检查工程";
+"Taking a screenshot" = "截图";
+"Messaging the team" = "发消息";
+"Checking the board" = "看任务板";
+"Generating assets" = "生成素材";
+"Using %@" = "用 %@";

@@ -1,5 +1,7 @@
+import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// One chat. With a nil [chatId] it's a new chat that becomes a real one when the first message is sent.
 struct ChatView: View {
@@ -35,7 +37,19 @@ private struct ChatContent: View {
     @State private var confirmRegenerate: ChatMessage?
     @State private var viewing: ViewedImage?
     @State private var compacting = false
+    @State private var attachments: [Attachment] = []
+    /// What the "+" sheet asked for; opened once the sheet is gone
+    @State private var picker: ChatContentPicker?
+    @State private var photosOpen = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var filesOpen = false
+    @State private var cameraOpen = false
+    @State private var teamOpen = false
+    @State private var changesOpen: [FileChangeRef]?
+    @StateObject private var downloads = OutputDownloads()
+    @StateObject private var voice = VoiceInput()
     @FocusState private var composerFocused: Bool
+
 
     private var state: ChatState { model.state }
     private var canOperate: Bool { remote.host?.canOperate == true }
@@ -59,7 +73,7 @@ private struct ChatContent: View {
                         MessageView(message: message, chatId: chatId, actions: actions)
                     }
                     if state.running {
-                        LiveBlock(parts: state.liveParts)
+                        LiveBlock(parts: state.liveParts, team: state.team, feed: state.teamFeed)
                     }
                     ForEach(state.pending, id: \.toolCallId) { pending in
                         if pending.type == "approval" {
@@ -120,6 +134,14 @@ private struct ChatContent: View {
         }
         .background(Rb.page)
         .toast($toast)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let team = state.team, !team.members.isEmpty || !team.objective.isEmpty {
+                TeamStrip(team: team) { teamOpen = true }.background(Rb.page)
+            } else if let goal = state.goal, !goal.objective.isEmpty {
+                // With a team the strip above already says what the goal is
+                GoalStrip(goal: goal).background(Rb.page)
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if canOperate {
                 composer
@@ -160,6 +182,8 @@ private struct ChatContent: View {
             }
             remote.loadChat(chatId)
             remote.loadSettings(chatId)
+            remote.loadTeam(chatId)
+            remote.loadGoal(chatId)
             // A chat just created may not have settings on the host yet; keep asking for a while
             for _ in 0..<20 {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -167,19 +191,78 @@ private struct ChatContent: View {
                 remote.loadSettings(chatId)
             }
         }
+        .task(id: state.team?.busy == true) {
+            // While a team runs, reread now and then so a lost event doesn't leave it stale
+            guard let chatId, state.team?.busy == true else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                if Task.isCancelled { return }
+                remote.loadTeam(chatId)
+            }
+        }
         .onChange(of: state.running) {
             // Settings may have changed on the desktop during the run
             if !state.running, let chatId { remote.loadSettings(chatId) }
         }
         .sheet(isPresented: $settingsOpen) { settingsSheet }
-        .sheet(isPresented: $insertOpen) {
-            InsertSheet(skills: remote.options?.skills ?? []) { token in
-                insertOpen = false
-                if !modes.contains(token) { modes.append(token) }
-                composerFocused = true
-            }
+        .sheet(isPresented: $insertOpen, onDismiss: openPicker) {
+            InsertSheet(
+                skills: remote.options?.skills ?? [],
+                canAttach: remote.features.contains("upload"),
+                onPick: { kind in
+                    picker = kind
+                    insertOpen = false
+                },
+                onInsert: { token in
+                    insertOpen = false
+                    if !modes.contains(token) { modes.append(token) }
+                    composerFocused = true
+                }
+            )
             .presentationDetents([.medium, .large])
         }
+        .photosPicker(isPresented: $photosOpen, selection: $photoItems, maxSelectionCount: 9, matching: .images)
+        .onChange(of: photoItems) {
+            let items = photoItems
+            photoItems = []
+            Task {
+                for item in items {
+                    guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                    if let attachment = Attachment.photo(data, name: nil, type: item.supportedContentTypes.first) { attach(attachment) }
+                }
+            }
+        }
+        .fileImporter(isPresented: $filesOpen, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            for url in (try? result.get()) ?? [] {
+                do {
+                    attach(try Attachment.file(url))
+                } catch let error as RemoteError where error.code == "tooLarge" {
+                    toast = String(localized: "Files must be under 50 MB")
+                } catch {
+                    toast = String(localized: "Upload failed")
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $cameraOpen) {
+            CameraPicker { data in
+                if let attachment = Attachment.photo(data, name: nil, type: .jpeg) { attach(attachment) }
+            }
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $teamOpen) {
+            if let chatId, let team = state.team { TeamSheet(chatId: chatId, team: team) }
+        }
+        .sheet(item: Binding(get: { changesOpen.map(ChangesTarget.init) }, set: { changesOpen = $0?.changes })) { target in
+            if let chatId { ChangesSheet(chatId: chatId, changes: target.changes).presentationDetents([.medium, .large]) }
+        }
+        .quickLookPreview($downloads.preview)
+        .onChange(of: downloads.failed) {
+            if let failed = downloads.failed {
+                toast = failed
+                downloads.failed = nil
+            }
+        }
+        .onDisappear { voice.stop() }
         .sheet(item: $editing) { message in
             EditSheet(initial: message.text) { text in
                 editing = nil
@@ -200,7 +283,12 @@ private struct ChatContent: View {
             ImageViewer(chatId: image.chatId, mediaId: image.mediaId) { viewing = nil }
         }
         .environment(\.openURL, OpenURLAction { url in
-            url.scheme == "http" || url.scheme == "https" ? .systemAction : .discarded
+            if url.scheme == "http" || url.scheme == "https" { return .systemAction }
+            // Replies link outputs by their path on the computer; match them by file name
+            if let chatId, remote.features.contains("outputs"), let output = downloads.output(for: url, in: state.messages) {
+                downloads.open(output, chatId: chatId, remote: remote)
+            }
+            return .handled
         })
     }
 
@@ -219,8 +307,59 @@ private struct ChatContent: View {
                 if state.messages.last?.id == message.id { regenerate(message) } else { confirmRegenerate = message }
             } : nil,
             edit: canRewind ? { editing = $0 } : nil,
-            openImage: { chatId, mediaId in viewing = ViewedImage(chatId: chatId, mediaId: mediaId) }
+            openImage: { chatId, mediaId in viewing = ViewedImage(chatId: chatId, mediaId: mediaId) },
+            openChanges: { changesOpen = $0 },
+            downloads: remote.features.contains("outputs") ? downloads : nil,
+            openOutput: { output in
+                if let chatId { downloads.open(output, chatId: chatId, remote: remote) }
+            }
         )
+    }
+
+    private func openPicker() {
+        guard let kind = picker else { return }
+        picker = nil
+        switch kind {
+        case .camera:
+            if UIImagePickerController.isSourceTypeAvailable(.camera) { cameraOpen = true }
+        case .photos: photosOpen = true
+        case .files: filesOpen = true
+        }
+    }
+
+    private func attach(_ item: Attachment) {
+        if item.data.count > maxUploadBytes {
+            toast = String(localized: "Files must be under 50 MB")
+            return
+        }
+        attachments.append(item)
+        startUpload(item)
+    }
+
+    /// Uploads start as soon as a file is picked; sending waits until they're done
+    private func startUpload(_ item: Attachment) {
+        func patch(_ change: (inout Attachment) -> Void) {
+            guard let index = attachments.firstIndex(where: { $0.id == item.id }) else { return }
+            change(&attachments[index])
+        }
+        patch {
+            $0.failed = false
+            $0.progress = 0
+        }
+        Task {
+            do {
+                let id = try await remote.upload(item) { value in patch { $0.progress = value } }
+                patch {
+                    $0.uploadId = id
+                    $0.progress = 1
+                }
+            } catch let error as RemoteError where error.code == "tooLarge" {
+                attachments.removeAll { $0.id == item.id }
+                toast = String(localized: "Files must be under 50 MB")
+            } catch {
+                patch { $0.failed = true }
+            }
+        }
     }
 
     private func regenerate(_ message: ChatMessage) {
@@ -230,24 +369,33 @@ private struct ChatContent: View {
 
     private func send() {
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty || !modes.isEmpty, !sending else { return }
+        guard !body.isEmpty || !modes.isEmpty || !attachments.isEmpty, !sending else { return }
+        if attachments.contains(where: { !$0.ready }) {
+            toast = String(localized: "Still uploading")
+            return
+        }
         let text = (modes + [body]).filter { !$0.isEmpty }.joined(separator: " ")
+        let files = attachments
+        voice.stop()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         sending = true
         Task {
             defer { sending = false }
             if let chatId {
-                if let error = await remote.send(chatId, text: text) {
+                if let error = await remote.send(chatId, text: text, attachments: files) {
                     toast = describeError(error)
                 } else {
                     draft = ""
                     modes = []
+                    attachments = []
                 }
             } else {
-                switch await remote.newChat(text: text, model: draftModel, approvalMode: draftApproval, project: draftProject) {
+                switch await remote.newChat(text: text, model: draftModel, approvalMode: draftApproval, project: draftProject,
+                                            attachments: files) {
                 case .success(let id):
                     draft = ""
                     modes = []
+                    attachments = []
                     path.removeLast()
                     path.append(.chat(id))
                 case .failure:
@@ -259,9 +407,16 @@ private struct ChatContent: View {
 
     private var composer: some View {
         let running = state.running && chatId != nil
-        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && modes.isEmpty
-        let showStop = running && empty
+        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && modes.isEmpty && attachments.isEmpty
+        let showStop = running && empty && !voice.listening
         return VStack(alignment: .leading, spacing: 0) {
+            if !attachments.isEmpty {
+                AttachmentTray(
+                    items: attachments,
+                    onRemove: { item in attachments.removeAll { $0.id == item.id } },
+                    onRetry: startUpload
+                )
+            }
             if !modes.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -292,6 +447,7 @@ private struct ChatContent: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(Text("Attach"))
+                .accessibilityIdentifier("attach")
                 TextField("Message", text: $draft, axis: .vertical)
                     .font(.rbBodyLarge)
                     .foregroundStyle(Rb.text)
@@ -299,6 +455,18 @@ private struct ChatContent: View {
                     .focused($composerFocused)
                     .accessibilityIdentifier("composer")
                     .padding(.vertical, 11)
+                // While listening the text fills in as you speak, so the mic stays to tap stop
+                if voice.supported && (voice.listening || empty) {
+                    Button(action: toggleVoice) {
+                        Image(systemName: "mic")
+                            .font(.system(size: 18))
+                            .foregroundStyle(voice.listening ? Rb.danger : Rb.textSecondary)
+                            .frame(width: 44, height: 44)
+                            .background(voice.listening ? Rb.dangerTint : .clear, in: Circle())
+                            .symbolEffect(.pulse, isActive: voice.listening)
+                    }
+                    .accessibilityLabel(Text(voice.listening ? "Stop voice input" : "Voice input"))
+                }
                 Button(action: showStop ? stop : send) {
                     Image(systemName: showStop ? "stop.fill" : "arrow.up")
                         .font(.system(size: showStop ? 14 : 17, weight: .semibold))
@@ -320,6 +488,16 @@ private struct ChatContent: View {
         .padding(.bottom, 8)
         .background(Rb.page)
         .animation(.snappy, value: showStop)
+    }
+
+    private func toggleVoice() {
+        if voice.listening {
+            voice.stop()
+            return
+        }
+        Task {
+            if let error = await voice.start(base: draft, onText: { draft = $0 }) { toast = error }
+        }
     }
 
     private func stop() {
@@ -407,6 +585,10 @@ private struct TurnShape: Equatable {
     }
 }
 
+enum ChatContentPicker {
+    case camera, photos, files
+}
+
 struct ViewedImage: Identifiable {
     var chatId: String
     var mediaId: String
@@ -419,6 +601,15 @@ struct MessageActions {
     var regenerate: ((ChatMessage) -> Void)?
     var edit: ((ChatMessage) -> Void)?
     var openImage: (String, String) -> Void = { _, _ in }
+    var openChanges: ([FileChangeRef]) -> Void = { _ in }
+    /// Nil when the host doesn't offer outputs (or withholds them on the relay's free tier)
+    var downloads: OutputDownloads?
+    var openOutput: (OutputRef) -> Void = { _ in }
+}
+
+private struct ChangesTarget: Identifiable {
+    var changes: [FileChangeRef]
+    var id: String { changes.map(\.id).joined(separator: ",") }
 }
 
 private struct MessageView: View {
@@ -431,11 +622,13 @@ private struct MessageView: View {
             VStack(alignment: .trailing, spacing: 8) {
                 if let chatId, !message.media.isEmpty {
                     MediaStrip(chatId: chatId, media: message.media, onOpen: actions.openImage)
+                } else if !message.localImages.isEmpty {
+                    LocalImages(images: message.localImages)
                 }
                 if !message.files.isEmpty {
                     FlowLayout(spacing: 6) {
                         ForEach(Array(message.files.enumerated()), id: \.offset) { _, file in
-                            Pill(text: file.name, icon: "doc")
+                            Pill(text: file.name, icon: fileIcon(file.name))
                         }
                     }
                 }
@@ -473,8 +666,11 @@ private struct MessageView: View {
                 if let chatId, !message.media.isEmpty {
                     MediaStrip(chatId: chatId, media: message.media, onOpen: actions.openImage).padding(.top, 12)
                 }
-                if !message.changes.isEmpty {
-                    ChangesSummary(changes: message.changes).padding(.top, 12)
+                if chatId != nil, !message.changes.isEmpty {
+                    ChangesSummary(changes: message.changes) { actions.openChanges(message.changes) }.padding(.top, 12)
+                }
+                if let downloads = actions.downloads, !message.outputs.isEmpty {
+                    OutputList(outputs: message.outputs, downloads: downloads, onOpen: actions.openOutput).padding(.top, 12)
                 }
                 switch message.outcome {
                 case "stopped": Pill(text: String(localized: "Stopped")).padding(.top, 8)
@@ -583,13 +779,18 @@ private struct ReplyTimeline: View {
 
 private struct LiveBlock: View {
     let parts: [TimelineItem]
+    var team: RemoteTeam?
+    var feed: [TeamLine] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if !parts.isEmpty {
                 ReplyTimeline(items: parts)
             }
-            if parts.last?.kind != "text" {
+            // A team at work: what each member is doing says more than "Thinking"
+            if let team, !feed.isEmpty || team.members.contains(where: { $0.status == "working" }) {
+                TeamLiveFeed(team: team, feed: feed)
+            } else if parts.last?.kind != "text" {
                 HStack(spacing: 10) {
                     BrandMark(size: 16, breathe: true)
                     if parts.last?.kind == "tool", let name = parts.last?.name {
@@ -600,24 +801,6 @@ private struct LiveBlock: View {
                 }
             }
         }
-    }
-}
-
-private struct ChangesSummary: View {
-    let changes: [FileChangeRef]
-
-    var body: some View {
-        let added = changes.map(\.added).filter { $0 > 0 }.reduce(0, +)
-        let removed = changes.map(\.removed).filter { $0 > 0 }.reduce(0, +)
-        HStack(spacing: 8) {
-            Image(systemName: "doc").font(.system(size: 13)).foregroundStyle(Rb.textSecondary)
-            Text("\(changes.count) files changed").font(.rbLabelLarge).foregroundStyle(Rb.text)
-            if added > 0 { Text("+\(added)").font(.rbLabelLarge).foregroundStyle(Rb.success) }
-            if removed > 0 { Text("−\(removed)").font(.rbLabelLarge).foregroundStyle(Rb.danger) }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Rb.surface, in: Capsule())
     }
 }
 
@@ -764,12 +947,19 @@ private struct MediaStrip: View {
     let onOpen: (String, String) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(media, id: \.id) { item in
-                    Thumbnail(chatId: chatId, mediaId: item.id)
-                        .onTapGesture { onOpen(chatId, item.id) }
-                }
+        // One or two fit without scrolling, and then line up with the bubble on a user message
+        if media.count <= 2 {
+            row
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) { row }
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            ForEach(media, id: \.id) { item in
+                Thumbnail(chatId: chatId, mediaId: item.id)
+                    .onTapGesture { onOpen(chatId, item.id) }
             }
         }
     }
@@ -805,6 +995,9 @@ private struct ImageViewer: View {
     @State private var image: UIImage?
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
+    @State private var sharing: SharedFile?
+    @State private var preparing = false
+    @State private var error: String?
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -826,14 +1019,21 @@ private struct ImageViewer: View {
                 ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             HStack(spacing: 12) {
-                if let image {
-                    ShareLink(item: Image(uiImage: image), preview: SharePreview(Text("Image"), image: Image(uiImage: image))) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(.white.opacity(0.15), in: Circle())
+                if image != nil {
+                    Button(action: share) {
+                        Group {
+                            if preparing {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "square.and.arrow.up").font(.system(size: 16, weight: .semibold))
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.15), in: Circle())
                     }
+                    .disabled(preparing)
+                    .accessibilityLabel(Text("Share"))
                 }
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -846,16 +1046,50 @@ private struct ImageViewer: View {
             }
             .padding(16)
         }
+        .toast($error)
+        .sheet(item: $sharing) { file in ActivityView(items: [file.url]).ignoresSafeArea() }
         .task {
             image = await remote.image(chatId, mediaId: mediaId, full: false)
             if let full = await remote.image(chatId, mediaId: mediaId, full: true) { image = full }
         }
     }
+
+    /// Shares the original file from the computer (Save Image puts it in Photos)
+    private func share() {
+        preparing = true
+        Task {
+            defer { preparing = false }
+            do {
+                sharing = SharedFile(url: try await remote.originalImage(chatId, mediaId: mediaId))
+            } catch let failure as RemoteError where failure.status == 402 {
+                error = String(localized: "Saving originals over the relay needs a Box Plan subscription")
+            } catch {
+                self.error = String(localized: "Couldn't save")
+            }
+        }
+    }
+}
+
+private struct SharedFile: Identifiable {
+    var url: URL
+    var id: URL { url }
+}
+
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 /// Goal mode, team mode and skills; picking one adds it in front of the message
 private struct InsertSheet: View {
     let skills: [SkillRef]
+    let canAttach: Bool
+    let onPick: (ChatContentPicker) -> Void
     let onInsert: (String) -> Void
     @State private var query = ""
 
@@ -868,6 +1102,17 @@ private struct InsertSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if canAttach {
+                    Section {
+                        HStack(spacing: 10) {
+                            AttachTile(icon: "camera", label: "Camera") { onPick(.camera) }
+                            AttachTile(icon: "photo.on.rectangle", label: "Photos") { onPick(.photos) }
+                            AttachTile(icon: "folder", label: "Files") { onPick(.files) }
+                        }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+                }
                 Section {
                     Button { onInsert("/goal") } label: { Label("Goal mode", systemImage: "target") }
                     Button { onInsert("/team") } label: { Label("Team mode", systemImage: "person.3") }
@@ -929,5 +1174,24 @@ private struct EditSheet: View {
             focused = true
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+private struct AttachTile: View {
+    let icon: String
+    let label: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon).font(.system(size: 20))
+                Text(label).font(.rbLabel)
+            }
+            .foregroundStyle(Rb.text)
+            .frame(maxWidth: .infinity, minHeight: 76)
+            .background(Rb.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -22,6 +22,12 @@ struct ChatState: Equatable {
     var liveParts: [TimelineItem] = []
     /// Last sequence number received in this turn
     var liveSeq: Int64 = 0
+    /// `/goal`'s objective; nil when there is none
+    var goal: GoalState?
+    /// Team mode; nil when the chat never ran a team
+    var team: RemoteTeam?
+    /// Steps team members just took, newest last (at most 40)
+    var teamFeed: [TeamLine] = []
 
     /// Applies a text or tool event; one whose sequence number isn't newer was already received
     func applyLive(_ event: RunEvent) -> ChatState {
@@ -129,6 +135,7 @@ final class Remote: ObservableObject {
     private var networkTask: Task<Void, Never>?
     private var retry = 0
     private var reloadTasks: [String: Task<Void, Never>] = [:]
+    private var teamTasks: [String: Task<Void, Never>] = [:]
     private var archiving: [String: Task<Void, Never>] = [:]
     private var foreground = false
     /// Recent text and tool events per chat: ones that arrive while the chat is being read are applied after
@@ -404,16 +411,16 @@ final class Remote: ObservableObject {
     // MARK: Actions
 
     /// Nil on success, otherwise the error code
-    func send(_ chatId: String, text: String) async -> String? {
+    func send(_ chatId: String, text: String, attachments: [Attachment] = []) async -> String? {
         await act { api in
-            let steered = try await api.send(chatId, text: text)
+            let steered = try await api.send(chatId, text: text, files: attachments.compactMap(\.uploadId))
             self.update(chatId) { state in
                 if steered {
                     // The host added it to the run in progress: draw it where the run is now
                     state.running = true
                     state.liveParts.append(TimelineItem(kind: "steer", text: text))
                 } else {
-                    state.messages.append(ChatMessage(id: "local-\(UUID().uuidString)", role: "user", text: text))
+                    state.messages.append(self.localUserMessage(text, attachments))
                     state.running = true
                     state = state.clearingLive()
                 }
@@ -421,18 +428,50 @@ final class Remote: ObservableObject {
         }
     }
 
-    func newChat(text: String, model: ModelRef?, approvalMode: String?, project: ProjectRef?) async -> Result<String, Error> {
+    private func localUserMessage(_ text: String, _ attachments: [Attachment]) -> ChatMessage {
+        ChatMessage(
+            id: "local-\(UUID().uuidString)",
+            role: "user",
+            text: text,
+            files: attachments.filter { !$0.isImage }.map { FileRef(name: $0.name, kind: fileKind($0.name)) },
+            localImages: attachments.filter(\.isImage).map(\.data)
+        )
+    }
+
+    /// Sends one attachment to the host in chunks and returns its upload id. [progress] gets 0…1
+    func upload(_ item: Attachment, progress: @escaping (Double) -> Void) async throws -> String {
+        guard let api else { throw RemoteError(status: 0, code: "offline") }
+        if item.data.count > maxUploadBytes { throw RemoteError(status: 413, code: "tooLarge") }
+        if item.data.isEmpty { throw RemoteError(status: 400, code: "empty") }
+        let id = try await api.uploadBegin(name: item.name, size: item.data.count, mime: item.mime)
+        var offset = 0
+        var index = 0
+        while offset < item.data.count {
+            let end = min(offset + uploadChunkBytes, item.data.count)
+            try await api.uploadChunk(id, index: index, data: item.data[offset..<end].base64EncodedString())
+            offset = end
+            index += 1
+            progress(Double(offset) / Double(item.data.count))
+        }
+        try await api.uploadFinish(id)
+        return id
+    }
+
+    func newChat(text: String, model: ModelRef?, approvalMode: String?, project: ProjectRef?,
+                 attachments: [Attachment] = []) async -> Result<String, Error> {
         guard let api else { return .failure(RemoteError(status: 0, code: "offline")) }
         do {
-            guard let chatId = try await api.newChat(text: text, model: model, approvalMode: approvalMode, project: project) else {
+            guard let chatId = try await api.newChat(text: text, model: model, approvalMode: approvalMode, project: project,
+                                                     files: attachments.compactMap(\.uploadId)) else {
                 return .failure(RemoteError(status: 0, code: "offline"))
             }
             var state = ChatState()
             state.loaded = true
-            state.messages = [ChatMessage(id: "local-\(UUID().uuidString)", role: "user", text: text)]
+            state.messages = [localUserMessage(text, attachments)]
             state.running = true
             self.model(chatId).state = state
-            chats.insert(ChatSummary(id: chatId, title: String(text.prefix(20)), updatedAt: Date().timeIntervalSince1970 * 1000, running: true), at: 0)
+            let title = text.isEmpty ? attachments.first?.name ?? "" : text
+            chats.insert(ChatSummary(id: chatId, title: String(title.prefix(20)), updatedAt: Date().timeIntervalSince1970 * 1000, running: true), at: 0)
             return .success(chatId)
         } catch {
             onFailure(error)
@@ -493,6 +532,93 @@ final class Remote: ObservableObject {
                 state = state.clearingLive()
             }
         }
+    }
+
+    // MARK: Goal, team, changes
+
+    /// Rereads the chat's goal: on open, and when a turn starts and ends
+    func loadGoal(_ chatId: String) {
+        guard let api, features.contains("goal") else { return }
+        Task {
+            guard let goal = try? await api.goal(chatId), self.api === api else { return }
+            update(chatId) { $0.goal = goal }
+        }
+    }
+
+    func loadTeam(_ chatId: String) {
+        guard let api, features.contains("team") else { return }
+        Task {
+            guard let team = try? await api.team(chatId), self.api === api else { return }
+            update(chatId) { $0.team = team }
+        }
+    }
+
+    /// The host announces every board change; several members starting at once come in a burst
+    private func scheduleTeamReload(_ chatId: String) {
+        teamTasks[chatId]?.cancel()
+        teamTasks[chatId] = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { loadTeam(chatId) }
+        }
+    }
+
+    func teamReport(_ chatId: String, jobId: String) async -> String? {
+        try? await api?.teamReport(chatId, jobId: jobId)
+    }
+
+    func diff(_ chatId: String, changeId: String) async throws -> FileDiff {
+        guard let api else { throw RemoteError(status: 0, code: "offline") }
+        return try await api.diff(chatId, changeId: changeId)
+    }
+
+    // MARK: Downloads
+
+    /// Downloads a tool output (audio, video, model) to the cache and returns the file. A finished download
+    /// of the same size is reused. [progress] gets 0…1
+    func download(_ chatId: String, output: OutputRef, progress: @escaping (Double) -> Void) async throws -> URL {
+        guard let api else { throw RemoteError(status: 0, code: "offline") }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("outputs", isDirectory: true)
+            .appendingPathComponent(safeFileName("\(host?.id ?? "")-\(chatId)-\(output.id)"), isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent(safeFileName(output.name))
+        if let size = try? target.resourceValues(forKeys: [.fileSizeKey]).fileSize, output.size > 0, Int64(size) == output.size {
+            return target
+        }
+        var data = Data()
+        var part = 0
+        while let bytes = try await api.outputPart(chatId, outputId: output.id, part: part), !bytes.isEmpty {
+            data.append(bytes)
+            part += 1
+            if output.size > 0 {
+                progress(min(1, Double(data.count) / Double(output.size)))
+                if Int64(data.count) >= output.size { break }
+            }
+        }
+        if data.isEmpty { throw RemoteError(status: 404, code: "notFound") }
+        try data.write(to: target, options: .atomic)
+        return target
+    }
+
+    /// The image as stored on the host, for sharing; falls back to the 1280 px version on hosts without originals.
+    /// Over the relay without a plan this throws 402
+    func originalImage(_ chatId: String, mediaId: String) async throws -> URL {
+        guard let api else { throw RemoteError(status: 0, code: "offline") }
+        var data = Data()
+        if features.contains("mediaOriginal") {
+            var part = 0
+            while let bytes = try await api.mediaOriginalPart(chatId, mediaId: mediaId, part: part), !bytes.isEmpty {
+                data.append(bytes)
+                part += 1
+                if bytes.count < 512 * 1024 { break }
+            }
+        }
+        if data.isEmpty, let full = try await api.image(chatId, mediaId: mediaId, full: true) { data = full }
+        if data.isEmpty { throw RemoteError(status: 404, code: "notFound") }
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rebox-\(safeFileName(mediaId)).\(imageExtension(data))")
+        try data.write(to: file, options: .atomic)
+        return file
     }
 
     // MARK: Settings
@@ -777,12 +903,33 @@ final class Remote: ObservableObject {
                 state.liveSeq = event.seq ?? 0
             }
             markRunning(chatId, true)
+            loadGoal(chatId)
         case "text", "tool":
             var list = recent[chatId] ?? []
             list.append(event)
             if list.count > 200 { list.removeFirst(list.count - 200) }
             recent[chatId] = list
             update(chatId) { $0 = $0.applyLive(event) }
+        case "team":
+            scheduleTeamReload(chatId)
+        case "team-activity":
+            guard let member = event.member, let text = event.text else { return }
+            let line = TeamLine(member: member, text: text, at: event.at ?? Date().timeIntervalSince1970 * 1000)
+            update(chatId) { state in
+                state.teamFeed = Array((state.teamFeed + [line]).suffix(40))
+                // Show this member as working right away; the reread team replaces it
+                if var team = state.team {
+                    team.members = team.members.map { m in
+                        var m = m
+                        if m.name.lowercased() == member.lowercased() {
+                            m.status = "working"
+                            m.activity = text
+                        }
+                        return m
+                    }
+                    state.team = team
+                }
+            }
         case "approval", "question":
             update(chatId) { state in
                 state.pending.removeAll { $0.toolCallId == event.toolCallId }
@@ -800,6 +947,7 @@ final class Remote: ObservableObject {
         case "released":
             update(chatId) { $0 = $0.settled() }
             markRunning(chatId, false)
+            loadGoal(chatId)
             scheduleReload(chatId)
         default:
             break
@@ -817,6 +965,7 @@ final class Remote: ObservableObject {
     /// The host saves every 2 seconds; read after it has written the final message
     private func scheduleReload(_ chatId: String) {
         reloadTasks[chatId]?.cancel()
+        scheduleTeamReload(chatId)
         reloadTasks[chatId] = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.5))
             if Task.isCancelled { return }

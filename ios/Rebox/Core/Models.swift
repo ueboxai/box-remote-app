@@ -208,16 +208,20 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var timeline: [TimelineItem] = []
     var status: String?
     var outcome: String?
+    /// The message just sent, before the host has it: photos from this phone, drawn from local data
+    var localImages: [Data] = []
 
     var isUser: Bool { role == "user" }
 
-    init(id: String, role: String, text: String, tools: [String] = [], files: [FileRef] = [], timeline: [TimelineItem] = []) {
+    init(id: String, role: String, text: String, tools: [String] = [], files: [FileRef] = [], timeline: [TimelineItem] = [],
+         localImages: [Data] = []) {
         self.id = id
         self.role = role
         self.text = text
         self.tools = tools
         self.files = files
         self.timeline = timeline
+        self.localImages = localImages
     }
 
     init(from decoder: Decoder) throws {
@@ -570,4 +574,156 @@ extension Array where Element: Hashable {
         var seen = Set<Element>()
         return filter { seen.insert($0).inserted }
     }
+}
+
+struct UploadResponse: Codable {
+    var id: String
+}
+
+/// `/goal`'s objective and whether it's met
+struct GoalState: Codable, Equatable {
+    var objective = ""
+    var settled = false
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        objective = c.value(.objective, "")
+        settled = c.value(.settled, false)
+    }
+}
+
+/// One diff line: `same`, `add`, `remove`, or a collapsed `gap` of [count] unchanged lines
+struct DiffLine: Codable, Equatable {
+    var kind: String
+    var text: String?
+    var oldLine: Int?
+    var newLine: Int?
+    var count = 0
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = c.value(.kind, "same")
+        text = c.optional(.text)
+        oldLine = c.optional(.oldLine)
+        newLine = c.optional(.newLine)
+        count = c.value(.count, 0)
+    }
+}
+
+struct FileDiff: Codable, Equatable {
+    var path = ""
+    var created = false
+    var lines: [DiffLine] = []
+    var truncated = false
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = c.value(.path, "")
+        created = c.value(.created, false)
+        lines = c.value(.lines, [])
+        truncated = c.value(.truncated, false)
+    }
+}
+
+/// Team mode (`GET /rc/chats/:id/team`)
+struct RemoteTeam: Codable, Equatable {
+    var objective = ""
+    /// `working` planning, `waiting` for members in [awaiting], `idle`
+    var producer = "idle"
+    var awaiting: [String] = []
+    var verdict: String?
+    var verdictStale = false
+    var deliveries = 0
+    var ended = false
+    var members: [TeamMember] = []
+    var board: [TeamTask] = []
+    var jobs: [TeamJob] = []
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        objective = c.value(.objective, "")
+        producer = c.value(.producer, "idle")
+        awaiting = c.value(.awaiting, [])
+        verdict = c.optional(.verdict)
+        verdictStale = c.value(.verdictStale, false)
+        deliveries = c.value(.deliveries, 0)
+        ended = c.value(.ended, false)
+        members = c.value(.members, [])
+        board = c.value(.board, [])
+        jobs = c.value(.jobs, [])
+    }
+
+    var busy: Bool { producer != "idle" || members.contains { $0.status == "working" } }
+}
+
+/// `status`: working / waiting / assigned / delivered / stopped / idle
+struct TeamMember: Codable, Equatable {
+    var name: String
+    var role = ""
+    var model: String?
+    var status = "idle"
+    var activity: String?
+    var assignment: String?
+    var reason: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = c.value(.name, "")
+        role = c.value(.role, "")
+        model = c.optional(.model)
+        status = c.value(.status, "idle")
+        activity = c.optional(.activity)
+        assignment = c.optional(.assignment)
+        reason = c.optional(.reason)
+    }
+}
+
+/// `status`: todo / doing / done / blocked
+struct TeamTask: Codable, Equatable {
+    var id: String
+    var title: String
+    var owner: String?
+    var status = "todo"
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.value(.id, "")
+        title = c.value(.title, "")
+        owner = c.optional(.owner)
+        status = c.value(.status, "todo")
+    }
+}
+
+struct TeamJob: Codable, Equatable, Identifiable {
+    var id: String
+    var member: String
+    var title: String
+    var outcome: String?
+    var reason: String?
+    var startedAt: Double = 0
+    var endedAt: Double?
+    var hasReport = false
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.value(.id, "")
+        member = c.value(.member, "")
+        title = c.value(.title, "")
+        outcome = c.optional(.outcome)
+        reason = c.optional(.reason)
+        startedAt = c.value(.startedAt, 0)
+        endedAt = c.optional(.endedAt)
+        hasReport = c.value(.hasReport, false)
+    }
+}
+
+struct TeamReport: Codable {
+    var report: String?
+}
+
+/// One step a team member just took
+struct TeamLine: Equatable {
+    var member: String
+    var text: String
+    var at: Double
 }

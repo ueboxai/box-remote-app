@@ -74,8 +74,9 @@ final class RemoteApi {
                            settingsBody(model: model, approvalMode: approvalMode, thinkingLevel: thinkingLevel))
     }
 
-    func newChat(text: String, model: ModelRef?, approvalMode: String?, project: ProjectRef?) async throws -> String? {
+    func newChat(text: String, model: ModelRef?, approvalMode: String?, project: ProjectRef?, files: [String] = []) async throws -> String? {
         var body: [String: Any] = ["text": text]
+        if !files.isEmpty { body["files"] = files }
         if model != nil || approvalMode != nil {
             body["settings"] = settingsBody(model: model, approvalMode: approvalMode, thinkingLevel: nil)
         }
@@ -88,8 +89,10 @@ final class RemoteApi {
     }
 
     /// True when the host added the text to the run in progress
-    func send(_ chatId: String, text: String) async throws -> Bool {
-        let data = try await call("POST", "/rc/chats/\(enc(chatId))/send", ["text": text])
+    func send(_ chatId: String, text: String, files: [String] = []) async throws -> Bool {
+        var body: [String: Any] = ["text": text]
+        if !files.isEmpty { body["files"] = files }
+        let data = try await call("POST", "/rc/chats/\(enc(chatId))/send", body)
         return (try? decode(SendResult.self, data))?.data?.steered == true
     }
 
@@ -141,5 +144,68 @@ final class RemoteApi {
         let result = try await transport.request("GET", path, body: nil, token: token)
         guard (200..<300).contains(result.status) else { return nil }
         return result.bytes
+    }
+
+    // MARK: Uploads (feature `upload`)
+
+    func uploadBegin(name: String, size: Int, mime: String) async throws -> String {
+        try decode(UploadResponse.self, try await call("POST", "/rc/uploads", ["name": name, "size": size, "mime": mime])).id
+    }
+
+    func uploadChunk(_ id: String, index: Int, data: String) async throws {
+        _ = try await call("POST", "/rc/uploads/\(enc(id))/chunk", ["index": index, "data": data])
+    }
+
+    func uploadFinish(_ id: String) async throws {
+        _ = try await call("POST", "/rc/uploads/\(enc(id))/finish")
+    }
+
+    // MARK: Parts (outputs and original images come in 512 KB parts)
+
+    /// Part [part] of a tool output; nil past the end
+    func outputPart(_ chatId: String, outputId: String, part: Int) async throws -> Data? {
+        try await binaryPart("/rc/chats/\(enc(chatId))/outputs/\(enc(outputId))?part=\(part)")
+    }
+
+    /// Part [part] of an image as stored on the host; nil past the end. 402 over the relay without a plan
+    func mediaOriginalPart(_ chatId: String, mediaId: String, part: Int) async throws -> Data? {
+        try await binaryPart("/rc/chats/\(enc(chatId))/media/\(enc(mediaId))/original?part=\(part)")
+    }
+
+    private func binaryPart(_ path: String) async throws -> Data? {
+        let result = try await transport.request("GET", path, body: nil, token: token)
+        if result.status == 404 { return nil }
+        guard (200..<300).contains(result.status) else {
+            let code = (try? JSONDecoder().decode(ErrorBody.self, from: Data(result.body.utf8)))?.error
+            throw RemoteError(status: result.status, code: code ?? String(result.status))
+        }
+        return result.bytes ?? Data(result.body.utf8)
+    }
+
+    // MARK: Goal, changes, team
+
+    /// Nil when the chat has no goal
+    func goal(_ chatId: String) async throws -> GoalState? {
+        try await optionalJSON(GoalState.self, "/rc/chats/\(enc(chatId))/goal")
+    }
+
+    func diff(_ chatId: String, changeId: String) async throws -> FileDiff {
+        try decode(FileDiff.self, try await call("GET", "/rc/chats/\(enc(chatId))/changes/\(enc(changeId))"))
+    }
+
+    /// Nil when the chat never ran a team
+    func team(_ chatId: String) async throws -> RemoteTeam? {
+        try await optionalJSON(RemoteTeam.self, "/rc/chats/\(enc(chatId))/team")
+    }
+
+    func teamReport(_ chatId: String, jobId: String) async throws -> String {
+        try decode(TeamReport.self, try await call("GET", "/rc/chats/\(enc(chatId))/team/jobs/\(enc(jobId))")).report ?? ""
+    }
+
+    private func optionalJSON<T: Decodable>(_ type: T.Type, _ path: String) async throws -> T? {
+        let result = try await transport.request("GET", path, body: nil, token: token)
+        if result.status == 404 { return nil }
+        guard (200..<300).contains(result.status) else { throw RemoteError(status: result.status, code: String(result.status)) }
+        return try decode(type, Data(result.body.utf8))
     }
 }

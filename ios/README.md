@@ -2,7 +2,8 @@
 
 **Status: in progress.** Pairing, chats and live replies work; see the checklist below.
 
-Build: open `Rebox.xcodeproj` in Xcode 16 or later and run the `Rebox` scheme. Tests:
+Build: open `Rebox.xcodeproj` in Xcode 16 or later and run the `Rebox` scheme. For a device, put
+`DEVELOPMENT_TEAM = <your team id>` in `Local.xcconfig` next to the project (not committed). Tests:
 `xcodebuild -project Rebox.xcodeproj -scheme Rebox -destination 'platform=iOS Simulator,name=iPhone 17' test`.
 
 [中文](#中文)
@@ -31,10 +32,10 @@ The Android sources under [`android/`](../android) are the reference for behavio
 - [x] Approval and question cards
 - [x] Model, thinking level, approval level, project, context compaction
 - [x] Light and dark appearance matching the Android palette
-- [ ] Attachments (photos, camera, files)
-- [ ] Generated audio, video and 3D models
-- [ ] Team mode, goal strip, file diffs
-- [ ] Voice input
+- [x] Attachments (photos, camera, files)
+- [x] Generated audio, video and 3D models (download, preview, share)
+- [x] Team mode, goal strip, file diffs
+- [x] Voice input
 - [ ] Background alerts for approvals, questions and finished runs
 
 ## Open question: background alerts

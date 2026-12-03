@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Rebox
 
@@ -129,5 +130,83 @@ final class KeychainTests: XCTestCase {
         XCTAssertEqual(keychain.get("probe"), "secret-2")
         keychain.remove("probe")
         XCTAssertNil(keychain.get("probe"))
+    }
+}
+
+final class FeatureModelTests: XCTestCase {
+    func testDecodesTeam() throws {
+        let team = try JSONDecoder().decode(RemoteTeam.self, from: Data(#"""
+        {"objective":"A neon shooter","producer":"waiting","awaiting":["Axing"],"verdict":null,"members":[{"name":"Axing","role":"Gameplay","status":"working","activity":"调用 write_local_file scripts/player.gd"}],
+         "board":[{"id":"t1","title":"Player movement","owner":"Axing","status":"doing"}],"jobs":[{"id":"j1","member":"Mo","title":"Sprites","outcome":"done","startedAt":1,"endedAt":2,"hasReport":true}]}
+        """#.utf8))
+        XCTAssertEqual(team.members.first?.activity, "调用 write_local_file scripts/player.gd")
+        XCTAssertEqual(team.board.first?.status, "doing")
+        XCTAssertTrue(team.jobs.first?.hasReport == true)
+        XCTAssertTrue(team.busy)
+    }
+
+    func testDecodesDiff() throws {
+        let diff = try JSONDecoder().decode(FileDiff.self, from: Data(#"""
+        {"path":"a/b.gd","created":false,"lines":[{"kind":"gap","count":12},{"kind":"add","text":"x","newLine":13},{"kind":"remove","text":"y","oldLine":13}]}
+        """#.utf8))
+        XCTAssertEqual(diff.lines.map(\.kind), ["gap", "add", "remove"])
+        XCTAssertEqual(diff.lines.first?.count, 12)
+        XCTAssertEqual(diff.lines[1].newLine, 13)
+    }
+
+    func testFileKindsAndImageTypes() {
+        XCTAssertEqual(fileKind("song.MP3"), "audio")
+        XCTAssertEqual(fileKind("clip.mov"), "video")
+        XCTAssertEqual(fileKind("sheet.xlsx"), "excel")
+        XCTAssertEqual(fileKind("notes.pdf"), "document")
+        XCTAssertEqual(imageExtension(Data([0x89, 0x50, 0x4E, 0x47, 0, 0])), "png")
+        XCTAssertEqual(imageExtension(Data([0xFF, 0xD8, 0xFF])), "jpg")
+        XCTAssertEqual(safeFileName("a/b:c?.png"), "a_b_c_.png")
+    }
+
+    func testPhotoAttachmentIsShrunkToJpeg() throws {
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 4000, height: 3000), format: {
+            let f = UIGraphicsImageRendererFormat.default()
+            f.scale = 1
+            return f
+        }()).pngData { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 4000, height: 3000))
+        }
+        let attachment = try XCTUnwrap(Attachment.photo(big, name: "IMG_1.HEIC", type: .png))
+        XCTAssertEqual(attachment.name, "IMG_1.jpg")
+        XCTAssertEqual(attachment.mime, "image/jpeg")
+        let image = try XCTUnwrap(UIImage(data: attachment.data))
+        XCTAssertEqual(max(image.size.width, image.size.height), 2048)
+        XCTAssertTrue(attachment.isImage)
+        XCTAssertFalse(attachment.ready)
+    }
+}
+
+import SwiftUI
+
+@MainActor
+final class SnapshotTests: XCTestCase {
+    /// Renders the goal strips so they can be looked at in the test results
+    func testGoalStripRenders() throws {
+        let goal = { (settled: Bool) in
+            try JSONDecoder().decode(GoalState.self, from: Data(#"{"objective":"Boss 战能打通且不卡帧","settled":\#(settled)}"#.utf8))
+        }
+        let active = try goal(false)
+        let settled = try goal(true)
+        let view = VStack(spacing: 0) {
+            GoalStrip(goal: active)
+            GoalStrip(goal: settled)
+        }
+        .frame(width: 402)
+        .background(Rb.page)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 3
+        let image = try XCTUnwrap(renderer.uiImage)
+        XCTAssertGreaterThan(image.size.height, 60)
+        let attachment = XCTAttachment(image: image)
+        attachment.name = "goal-strip"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

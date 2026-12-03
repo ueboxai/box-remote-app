@@ -1,2 +1,4 @@
-"NSCameraUsageDescription" = "扫描电脑上显示的配对二维码。";
 "NSLocalNetworkUsageDescription" = "连接同一局域网里的电脑。";
+"NSCameraUsageDescription" = "扫描配对二维码，拍照发给电脑。";
+"NSMicrophoneUsageDescription" = "语音输入消息。";
+"NSSpeechRecognitionUsageDescription" = "把你说的话转成文字。";

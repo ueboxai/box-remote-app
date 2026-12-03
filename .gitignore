@@ -37,3 +37,6 @@ ios/**/DerivedData/
 ios/**/build/
 ios/Pods/
 *.xcuserstate
+
+# iOS: personal signing team
+ios/Local.xcconfig

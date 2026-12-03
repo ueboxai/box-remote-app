@@ -1,2 +1,4 @@
-"NSCameraUsageDescription" = "Scan the pairing QR code shown on your computer.";
 "NSLocalNetworkUsageDescription" = "Connect to the desktop app on your local network.";
+"NSCameraUsageDescription" = "Scan pairing QR codes and take photos to send.";
+"NSMicrophoneUsageDescription" = "Dictate messages.";
+"NSSpeechRecognitionUsageDescription" = "Turn what you say into message text.";

@@ -27,6 +27,7 @@
 		A1B2C3D40000000000000061 /* ReboxUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ReboxUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D40000000000000011 /* Rebox.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rebox.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D40000000000000021 /* ReboxTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ReboxTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D40000000000000031 /* Rebox.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Rebox.xcconfig; sourceTree = "<group>"; };
 		A1B2C3D40000000000000030 /* Rebox-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Rebox-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -76,6 +77,7 @@
 		A1B2C3D40000000000000002 = {
 			isa = PBXGroup;
 			children = (
+				A1B2C3D40000000000000031 /* Rebox.xcconfig */,
 				A1B2C3D40000000000000030 /* Rebox-Info.plist */,
 				A1B2C3D40000000000000012 /* Rebox */,
 				A1B2C3D40000000000000022 /* ReboxTests */,
@@ -298,6 +300,7 @@
 		};
 		A1B2C3D40000000000000050 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D40000000000000031 /* Rebox.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -325,6 +328,7 @@
 		};
 		A1B2C3D40000000000000051 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D40000000000000031 /* Rebox.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -355,7 +359,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Rebox-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Rebox;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Scan the pairing QR code shown on your computer.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan pairing QR codes and take photos to send.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dictate messages.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Turn what you say into message text.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the desktop app on your local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -383,7 +389,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Rebox-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Rebox;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Scan the pairing QR code shown on your computer.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan pairing QR codes and take photos to send.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Dictate messages.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Turn what you say into message text.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect to the desktop app on your local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
