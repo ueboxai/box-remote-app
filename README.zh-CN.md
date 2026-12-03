@@ -17,7 +17,7 @@
 Rebox 是 [GDBox](https://github.com/ueboxai/gdbox)、[UEBox](https://github.com/ueboxai/uebox)
 这类桌面 AI Agent 应用的手机端。和电脑配对后，离开工位也能接着干活。
 
-<p align="center"><img src="docs/images/screenshots.png" alt="对话列表、对话、审批"></p>
+<p align="center"><img src="docs/images/screenshots.zh-CN.png" alt="对话列表、对话、审批"></p>
 
 ## 功能
 
