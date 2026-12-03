@@ -4,6 +4,14 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-03
+
+### Android
+
+- Images written as `![](...)` in a reply no longer show as "!" plus a link.
+- When the computer answers through the relay with an error, the app reports it can't connect right away instead of waiting for the other relay to time out.
+- Archiving a chat finishes even if you leave the list; undoing an archive that hasn't reached the computer yet no longer gets overridden, and the row returns to its place.
+
 ## [0.1.0] - 2026-12-02
 
 First release.
