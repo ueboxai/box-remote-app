@@ -4,6 +4,12 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+### Android
+
+- In-app updates: when a new version is out, the chat list shows it at the top. Tap Update to download it and open the system installer. Settings shows the current version and can check for updates.
+
 ## [0.2.0] - 2026-12-03
 
 ### Android
