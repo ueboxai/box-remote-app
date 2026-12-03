@@ -191,7 +191,9 @@
     <string name="act_tool">用 %1$s</string>
     <string name="goal_active">进行中</string>
     <string name="goal_settled">已达成</string>
-    <string name="changes_count">改了 %d 个文件</string>
+    <plurals name="changes_count">
+        <item quantity="other">改了 %d 个文件</item>
+    </plurals>
     <string name="change_created">新建</string>
     <plurals name="diff_gap">
         <item quantity="other">%d 行没改</item>

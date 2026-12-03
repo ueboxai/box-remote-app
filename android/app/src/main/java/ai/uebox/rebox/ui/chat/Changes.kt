@@ -110,7 +110,7 @@ fun ChangesRow(changes: List<FileChangeRef>, onOpen: () -> Unit, modifier: Modif
     ) {
         Icon(RbIcons.File, null, Modifier.size(15.dp), tint = colors.textSecondary)
         Spacer(Modifier.width(7.dp))
-        Text(stringResource(R.string.changes_count, changes.size), style = MaterialTheme.typography.labelLarge, color = colors.text)
+        Text(pluralStringResource(R.plurals.changes_count, changes.size, changes.size), style = MaterialTheme.typography.labelLarge, color = colors.text)
         LineCounts(added, removed, Modifier.padding(start = 8.dp))
         Spacer(Modifier.width(4.dp))
         Icon(RbIcons.Chevron, null, Modifier.size(14.dp), tint = colors.textMuted)
@@ -153,7 +153,7 @@ fun ChangesSheet(chatId: String, changes: List<FileChangeRef>, onDismiss: () -> 
                 .padding(bottom = 12.dp),
         ) {
             Text(
-                stringResource(R.string.changes_count, changes.size),
+                pluralStringResource(R.plurals.changes_count, changes.size, changes.size),
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.text,
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),

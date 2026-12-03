@@ -191,7 +191,10 @@
     <string name="act_tool">Using %1$s</string>
     <string name="goal_active">In progress</string>
     <string name="goal_settled">Done</string>
-    <string name="changes_count">%d files changed</string>
+    <plurals name="changes_count">
+        <item quantity="one">%d file changed</item>
+        <item quantity="other">%d files changed</item>
+    </plurals>
     <string name="change_created">New</string>
     <plurals name="diff_gap">
         <item quantity="one">%d unchanged line</item>
