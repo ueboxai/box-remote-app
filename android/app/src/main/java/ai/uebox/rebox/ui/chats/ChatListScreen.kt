@@ -617,19 +617,21 @@ private fun ProjectHeader(group: ProjectGroup, open: Boolean, onClick: () -> Uni
     ) {
         Icon(RbIcons.Folder, null, Modifier.size(18.dp), tint = colors.textSecondary)
         Spacer(Modifier.width(10.dp))
-        Text(
-            group.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = colors.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        if (group.running && !open) {
-            Spacer(Modifier.width(8.dp))
-            PulseDot(colors.success, pulsing = true)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                group.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (group.running && !open) {
+                Spacer(Modifier.width(8.dp))
+                PulseDot(colors.success, pulsing = true)
+            }
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
         Icon(RbIcons.ChevronDown, null, Modifier.size(18.dp).rotate(turn), tint = colors.textMuted)
     }
 }
