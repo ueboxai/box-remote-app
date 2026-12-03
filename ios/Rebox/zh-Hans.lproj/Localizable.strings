@@ -1,0 +1,131 @@
+/* Pairing */
+"Connect a computer" = "连接电脑";
+"Scan QR code" = "扫码";
+"Paste link" = "粘贴链接";
+"No pairing link in the clipboard" = "剪贴板里没有配对链接";
+"This is not a pairing link" = "这不是配对链接";
+"Too many attempts. Try again in a minute" = "尝试次数太多，一分钟后再试";
+"This computer needs a newer Rebox. Update the app first" = "这台电脑的版本较新，请先更新 Rebox";
+"Pairing code is wrong or expired. Create a new link" = "配对码不对或已过期，请重新生成链接";
+"Can't reach the computer. Check that it's on the same network and remote access is on" = "连不上电脑。检查是否在同一网络，以及远程控制是否已开启";
+"Scanning needs camera access" = "扫码需要相机权限";
+"Open settings" = "去设置";
+"Close" = "关闭";
+
+/* Connection */
+"Connected" = "已连接";
+"Connecting" = "连接中";
+"Disconnected" = "已断开";
+"No network" = "手机没有网络";
+"Computer offline" = "电脑不在线";
+"Relay data used up this month" = "本月中转流量已用完";
+"Device limit reached" = "连接的手机数已达上限";
+"Not authorized" = "未授权";
+
+/* Time */
+"Just now" = "刚刚";
+"%lld min ago" = "%lld 分钟前";
+"%lld h ago" = "%lld 小时前";
+"%lld d ago" = "%lld 天前";
+
+/* Errors */
+"Still running. Wait for it to finish or stop it" = "还在运行，等它跑完或先停止";
+"Can't reach the computer" = "连不上电脑";
+"Action failed" = "操作失败";
+
+/* Chat list */
+"Chats" = "对话";
+"Search chats" = "搜索对话";
+"No chats yet" = "还没有对话";
+"No matching chats" = "没有匹配的对话";
+"This device was removed on the computer. Pair again" = "这台设备已在电脑上被移除，请重新配对";
+"Show more" = "显示更多";
+"Project" = "项目";
+"New chat" = "新对话";
+"Archived" = "已归档";
+"Undo" = "撤销";
+"Rename" = "重命名";
+"Cancel" = "取消";
+"Save" = "保存";
+"Delete this chat?" = "删除这条对话？";
+"Delete" = "删除";
+"Pin" = "置顶";
+"Unpin" = "取消置顶";
+"Archive" = "归档";
+"Running" = "运行中";
+"Relay" = "中转";
+"Local network" = "局域网";
+"Settings" = "设置";
+
+/* Chat */
+"This device is view-only" = "这台设备只能查看";
+"Chat settings" = "对话设置";
+"Jump to latest" = "回到最新";
+"Regenerate this reply?" = "重新生成这条回复？";
+"Regenerate" = "重新生成";
+"Later messages in this chat will be removed." = "这之后的消息会被删掉。";
+"Copied" = "已复制";
+"Goal mode" = "目标模式";
+"Team mode" = "团队模式";
+"Running. Switch the model when it finishes" = "正在运行，结束后再换模型";
+"Compacted" = "已压缩";
+"Too short to compact" = "对话还短，不用压缩";
+"Already compacted" = "刚压缩过";
+"Attach" = "添加";
+"Message" = "输入消息";
+"Stop" = "停止";
+"Send" = "发送";
+"Copy" = "复制";
+"Edit and resend" = "编辑后重发";
+"Stopped" = "已停止";
+"Failed" = "出错";
+"Running %@" = "正在运行 %@";
+"Thinking" = "思考中";
+"%lld files changed" = "改了 %lld 个文件";
+"Approval needed" = "需要审批";
+"Approve" = "批准";
+"Reject" = "拒绝";
+"Approve for this chat" = "本次对话都批准";
+"Question" = "需要回答";
+"Submit" = "提交";
+"Skip" = "跳过";
+"Image" = "图片";
+"Skills" = "技能";
+"No matching skills" = "没有匹配的技能";
+"Search skills" = "搜索技能";
+"Edit message" = "编辑消息";
+
+/* Chat settings */
+"Context" = "上下文";
+"Compact" = "压缩";
+"Model" = "模型";
+"Thinking level" = "思考强度";
+"Approval" = "审批";
+"No project" = "不指定项目";
+"Turn on full access?" = "开启完全访问？";
+"Turn on" = "开启";
+"The agent on your computer will change projects and local files without asking." = "电脑上的 Agent 将不经批准修改项目和本机文件。";
+"Auto" = "自动";
+"Off" = "关闭";
+"Minimal" = "最低";
+"Low" = "低";
+"Medium" = "中";
+"High" = "高";
+"Extra high" = "极高";
+"Max" = "最高";
+"Read only" = "只读";
+"Looks, never changes anything" = "只看，不做任何改动";
+"Ask first" = "请求批准";
+"Asks before every change" = "每次改动前都问";
+"Auto-approve" = "自动批准";
+"Asks only for risky steps" = "只有风险操作才问";
+"Full access" = "完全访问";
+"Never asks" = "不问，直接做";
+
+/* Settings */
+"Computers" = "电脑";
+"Remove" = "移除";
+"Add computer" = "添加电脑";
+"Remove %@?" = "移除 %@？";
+"Full control" = "可操作";
+"View only" = "只读";

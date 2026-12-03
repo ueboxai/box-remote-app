@@ -38,7 +38,7 @@ you're away from the desk.
 | Platform | Status                                          |
 | -------- | ----------------------------------------------- |
 | Android  | Available, Android 8.0+ ([`android/`](android)) |
-| iOS      | Planned ([`ios/`](ios))                         |
+| iOS      | In progress, iOS 17+ ([`ios/`](ios))             |
 
 ## Desktop apps
 

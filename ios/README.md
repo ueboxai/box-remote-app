@@ -1,7 +1,9 @@
 # Rebox for iOS
 
-**Status: planned, not started.** This folder holds the plan until the first code lands. If you'd
-like to help, open an issue first so work isn't duplicated.
+**Status: in progress.** Pairing, chats and live replies work; see the checklist below.
+
+Build: open `Rebox.xcodeproj` in Xcode 16 or later and run the `Rebox` scheme. Tests:
+`xcodebuild -project Rebox.xcodeproj -scheme Rebox -destination 'platform=iOS Simulator,name=iPhone 17' test`.
 
 [中文](#中文)
 
@@ -22,12 +24,17 @@ The Android sources under [`android/`](../android) are the reference for behavio
 
 ## Feature parity with Android
 
-- [ ] Pairing over LAN and relay, several computers, switching between them
-- [ ] Chat list with running state and pull to refresh
-- [ ] Chat view: Markdown, code blocks with copy, tool chips, live streaming text
-- [ ] Send, new chat, stop
-- [ ] Approval and question cards
-- [ ] Light and dark appearance matching the Android palette
+- [x] Pairing over LAN and relay, several computers, switching between them
+- [x] Chat list with running state, project groups, search, pull to refresh, swipe to archive
+- [x] Chat view: Markdown, code blocks with copy, tool chips, live streaming text
+- [x] Send, new chat, stop, steer, regenerate, edit and resend
+- [x] Approval and question cards
+- [x] Model, thinking level, approval level, project, context compaction
+- [x] Light and dark appearance matching the Android palette
+- [ ] Attachments (photos, camera, files)
+- [ ] Generated audio, video and 3D models
+- [ ] Team mode, goal strip, file diffs
+- [ ] Voice input
 - [ ] Background alerts for approvals, questions and finished runs
 
 ## Open question: background alerts
@@ -47,7 +54,7 @@ be specified in [docs/PROTOCOL.md](../docs/PROTOCOL.md) before it's built.
 
 ## 中文
 
-**状态：计划中，尚未开始。** 在第一批代码进来之前，这个目录只放计划。想参与的话请先开 issue，避免重复劳动。
+**状态：开发中。** 配对、对话列表、实时回复已可用，进度见上方英文清单。用 Xcode 16 及以上打开 `Rebox.xcodeproj` 运行 `Rebox` scheme。
 
 - 技术选型：Swift + SwiftUI，最低 iOS 17，Bundle id 和安卓一致（`ai.uebox.rebox`）。
 - 网络：HTTP 用 `URLSession`，事件和中转用 `URLSessionWebSocketTask`。

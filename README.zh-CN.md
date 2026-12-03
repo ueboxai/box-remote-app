@@ -37,7 +37,7 @@ Rebox 是 [GDBox](https://github.com/ueboxai/gdbox)、[UEBox](https://github.com
 | 平台 | 状态                                            |
 | ---- | ----------------------------------------------- |
 | 安卓 | 可用，Android 8.0 及以上（[`android/`](android)） |
-| iOS  | 计划中（[`ios/`](ios)）                         |
+| iOS  | 开发中，iOS 17+（[`ios/`](ios)）                 |
 
 ## 桌面应用
 
