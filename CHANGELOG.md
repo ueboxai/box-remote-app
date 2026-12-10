@@ -4,6 +4,16 @@ All notable changes to this project are listed here. Versions follow [Semantic V
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-10
+
+### Android
+
+- Playtests open full screen inside Rebox. A GDBox reply that links a playtest gets a Play now button, and tapping a playtest link anywhere in a chat opens it the same way. Saves are kept, the game pauses when you switch away, and pressing back twice returns to the chat.
+- While the agent works, the chat shows its step list and what each tool is working on. Long tool lists fold into one row.
+- A question the computer will answer on its own shows a countdown; touching the card stops it. Answered questions stay in the reply.
+- Workstation chats have Check project, Publish build and Source history buttons, and the top bar opens the latest build.
+- Web addresses written out in a reply are clickable.
+
 ## [0.3.0] - 2026-12-03
 
 ### Android
