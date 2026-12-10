@@ -161,6 +161,14 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 
 有能力 `resume` 时，对话正在跑的话 `GET /rc/chats/<id>` 还带 `"live": { "seq": 12, "parts": [{ "kind": "text", "text": "…" }, { "kind": "tool", "name": "read_file" }] }`，是这一轮到目前为止的内容，按发生顺序。这时盘上写到一半的那条回复不放进 `messages`（它落后、会重复）。实时的 `text`、`tool` 事件带同一套 `seq`：断线重连后客户端从 `live` 接上，跳过 `seq` 不大于它的事件。
 
+`parts` 的每一项（回复的 `timeline` 也是这几种，另有 `steer`：用户插进来的话）：
+
+- `{ "kind": "text", "text" }`：正文。
+- `{ "kind": "tool", "name", "target"? }`：一次工具调用。`target` 是它对什么做的（文件、命令、网址），一行以内。
+- `{ "kind": "answer", "answers": [{ "header", "text" }], "auto"? }`：一次提问的结果，每问一项。`text` 为空表示这一问交给 Agent 定了；`auto` 为真表示没人答、到点按推荐项选的。
+
+`live` 还可以带 `toolsRunning`（还没跑完的工具个数，`0` 表示模型在想下一步）和 `plan`（Agent 列的步骤：`[{ "content", "status" }]`，`status` 是 `pending`、`in_progress` 或 `completed`）。回复里有插话或答过的提问时才给 `timeline`。
+
 有能力 `goal` 时，`GET /rc/chats/<id>/goal` 回 `/goal` 定下的目标 `{ "objective", "settled" }`，没有目标回 `404`。客户端在一轮开始和结束时重读。
 
 有能力 `changes` 时，回复带 `"changes": [{ "id": "4.c0", "path", "created", "added", "removed" }]`，这一轮改过的每个文件一项（同一个文件连着改的并成一项）。文件太大算不了时 `added`、`removed` 是 `-1`。`GET /rc/chats/<id>/changes/<编号>` 回 `{ "path", "created", "lines", "truncated"? }`：改动的行加前后各 3 行，每行 `{ "kind": "same" | "add" | "remove", "text", "oldLine"?, "newLine"? }`，中间没动的一段折成 `{ "kind": "gap", "count" }`。
@@ -177,7 +185,8 @@ https://<中转域名>/relay/h/<hostId>/#k=<密钥>&code=<配对码>&lan=<地址
 
 - `verdict`：`approve`（批准）、`always`（本对话内都批准）、`reject`（拒绝）。
 - `action`：`accept`（附 `answers`：按顺序每个问题一个自由文本；多选题由客户端把选中的标签拼起来，
-  Rebox 用 `、`）、`decline`（让 Agent 自己定）、`cancel`（不再问）。
+  Rebox 用 `、`）、`decline`（让 Agent 自己定）、`cancel`（不再问）、`hold`（用户开始答了，
+  撤掉这一问的自动作答；老主机回 `400`，客户端不用管）。
 - 成功：`200 { "ok": true }`。
 - 主机没办成：`409 { "ok": false, "error": "<代码>" }`。已知代码：`busy`（这条对话正在跑）、
   `offline` / `noWindow` / `timeout`（桌面界面没响应）。不认识的代码按一般失败处理。
@@ -278,21 +287,31 @@ WebSocket 连 `GET /rc/events`。
 | ------------------ | ------------------------------------------------ | ------------------------ |
 | `started`          |                                                  | 开始一轮                 |
 | `text`             | `text`                                           | 助手正文增量，按顺序拼接 |
-| `tool`             | `toolName`                                       | 开始调用一个工具         |
+| `tool`             | `toolName`、`target`?                            | 开始调用一个工具         |
+| `tool-done`        | `toolName`、`plan`?                              | 那个工具跑完了           |
 | `report`           | `status`（`running`/`done`/`blocked`）、`message` | Agent 用口语汇报进度     |
 | `progress`         | `toolName`、`text`                               | 长工具报的一行进度       |
 | `team`             |                                                  | 团队有变化，重读 `/team` |
 | `team-activity`    | `member`、`text`、`at`                           | 某个队员刚做的一步       |
 | `approval`         | `toolCallId`、`toolName`、`risk`、`allowAlways`  | 等用户审批               |
 | `approval-settled` | `toolCallId`                                     | 那次审批有结果了或超时了 |
-| `question`         | `toolCallId`、`questions[]`                      | Agent 向用户提问         |
-| `question-settled` | `toolCallId`                                     | 那次提问答了或取消了     |
+| `question`         | `toolCallId`、`questions[]`、`autoAnswerAt`?     | Agent 向用户提问         |
+| `question-held`    | `toolCallId`                                     | 那次提问的自动作答撤掉了 |
+| `question-settled` | `toolCallId`、`action`?、`answered`?、`auto`?    | 那次提问答了或取消了     |
 | `done`             |                                                  | 这一轮完成               |
 | `stopped`          |                                                  | 这一轮被停止             |
 | `error`            | `message`                                        | 这一轮出错               |
 | `released`         |                                                  | 对话可以接新消息了       |
 
 `questions[]` 的每项：`{ "header", "question", "multiSelect", "options": [{ "label", "description" }] }`。
+
+- `autoAnswerAt`（Unix 毫秒）：到这个时刻没人答，主机按每一问的第一个选项继续。只在审批档位是 `yolo` 时有。
+  同时带 `now`：主机发出这条时自己的时间。两台设备的钟不一定对得上，客户端按 `autoAnswerAt - now` 算还剩多久。
+  客户端显示倒计时，用户一碰卡片就发 `hold`；收到 `question-held` 后不再倒数。
+- `question-settled` 的 `action` 是 `accept`、`decline` 或 `cancel`；`answered` 是每一问的结果 `[{ "header", "text" }]`，
+  `auto` 为真表示是到点自动选的。客户端把它留在这一轮的时间线上。
+- 主机会推 `tool-done` 时在 `features` 里报 `toolDone`。没报的主机，客户端不知道工具什么时候跑完。
+- `tool-done` 的 `plan` 只在 `update_plan` 跑完时带，是这一刻的整张清单。`tool-done` 和 `tool` 带同一套 `seq`。
 
 收到 `done`、`stopped`、`error` 后，用 `GET /rc/chats/<id>` 重新拉一次拿最终消息。
 还在等的审批和提问也会在 `pending` 里返回，晚连上的客户端也看得到。

@@ -10,13 +10,14 @@ plugins {
 android {
     namespace = "ai.uebox.rebox"
     compileSdk = 36
+    buildToolsVersion = "36.1.0"
 
     defaultConfig {
         applicationId = "ai.uebox.rebox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.3.2"
     }
 
     // 正式签名的密钥不进仓库：按 REBOX_KEYSTORE_PROPERTIES 指的文件读，默认 ~/.rebox-signing/keystore.properties
@@ -67,6 +68,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.browser:browser:1.9.0")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

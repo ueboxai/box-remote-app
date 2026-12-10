@@ -5,6 +5,7 @@ import ai.uebox.rebox.data.TeamLine
 import ai.uebox.rebox.data.RemoteTeam
 import ai.uebox.rebox.data.FileRef
 import ai.uebox.rebox.data.OutputRef
+import ai.uebox.rebox.data.PlanItem
 import android.content.ContentResolver
 import android.util.Base64
 import ai.uebox.rebox.data.ChatSettings
@@ -87,24 +88,62 @@ data class ChatState(
     val team: RemoteTeam? = null,
     /** 队员刚做的几步，新的在后（最多留 40 条） */
     val teamFeed: List<TeamLine> = emptyList(),
+    /** 正在跑的工具刚报的一行进度；换了工具或出了正文就清掉 */
+    val liveNote: String? = null,
+    /** Agent 列的步骤；没列过是空的 */
+    val plan: List<PlanItem> = emptyList(),
+    /** 还没跑完的工具个数：0 就是在想下一步。电脑不报工具结束时是 null */
+    val toolsRunning: Int? = null,
 )
 
 /** 接上一个正文或工具事件。序号不比已有的大就是收过的，跳过 */
-private fun ChatState.applyLive(event: RunEvent): ChatState {
+internal fun ChatState.applyLive(event: RunEvent): ChatState {
     val seq = event.seq
     if (seq != null && seq <= liveSeq) return this
     val next = if (seq != null) copy(liveSeq = seq) else this
     return when (event.type) {
         "text" -> {
             val text = event.text.orEmpty()
-            next.copy(running = true, liveText = liveText + text, liveParts = liveParts.appendText(text))
+            next.copy(running = true, liveText = liveText + text, liveParts = liveParts.appendText(text), liveNote = null)
         }
         "tool" -> {
             val name = event.toolName.orEmpty()
-            next.copy(running = true, liveTools = liveTools + name, liveParts = liveParts + TimelineItem("tool", name = name))
+            next.copy(
+                running = true,
+                liveTools = liveTools + name,
+                liveParts = liveParts + TimelineItem("tool", name = name, target = event.target),
+                liveNote = null,
+                toolsRunning = toolsRunning?.plus(1),
+            )
         }
+        "tool-done" -> next.copy(
+            toolsRunning = toolsRunning?.minus(1)?.coerceAtLeast(0),
+            plan = event.plan ?: plan,
+            liveNote = null,
+        )
+        // 答过的提问留在这一轮里：谁选了什么，卡片撤掉以后还看得到
+        "question-settled" ->
+            if (event.answered.isEmpty()) next
+            else next.copy(liveParts = liveParts + TimelineItem("answer", answers = event.answered, auto = event.auto))
+        "progress" -> next.copy(liveNote = progressNote(event.toolName, event.text))
         else -> next
     }
+}
+
+/** 工具进度里最新的一行。电脑有时在前面带上「工具名：」，去掉 */
+internal fun progressNote(toolName: String?, text: String?): String? {
+    val body = text.orEmpty().let { if (!toolName.isNullOrEmpty()) it.removePrefix("$toolName：").removePrefix("$toolName:") else it }
+    return body.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() }?.take(200)
+}
+
+/**
+ * 提问的截止时刻换成手机的钟：两台设备的钟不一定对得上，电脑同时给了它发出时的时间 [RunEvent.now]，
+ * 按「还剩多久」换算。电脑没给就原样用
+ */
+internal fun RunEvent.onLocalClock(localNow: Long = System.currentTimeMillis()): RunEvent {
+    val deadline = autoAnswerAt ?: return this
+    val sent = now ?: return this
+    return copy(autoAnswerAt = localNow + (deadline - sent), now = null)
 }
 
 /** 跑完还没从电脑读回来的那条回复，id 用这个开头 */
@@ -126,7 +165,7 @@ private fun ChatState.settled(): ChatState {
                 role = "assistant",
                 text = text,
                 tools = liveTools,
-                timeline = if (liveParts.any { it.kind == "steer" }) liveParts else emptyList(),
+                timeline = if (liveParts.any { it.kind == "steer" || it.kind == "answer" }) liveParts else emptyList(),
             )
         } else {
             messages
@@ -134,6 +173,9 @@ private fun ChatState.settled(): ChatState {
         liveText = "",
         liveTools = emptyList(),
         liveParts = emptyList(),
+        liveNote = null,
+        plan = emptyList(),
+        toolsRunning = null,
     )
 }
 
@@ -483,7 +525,7 @@ class Remote(
         val api = api ?: return
         scope.launch {
             try {
-                val detail = api.chat(chatId)
+                val detail = api.chat(chatId).let { it.copy(pending = it.pending.map { p -> p.onLocalClock() }) }
                 if (this@Remote.api !== api) return@launch
                 val last = detail.messages.lastOrNull()
                 val typing = last?.status == "typing"
@@ -510,6 +552,8 @@ class Remote(
                             liveText = live.parts.filter { p -> p.kind == "text" }.joinToString("") { p -> p.text.orEmpty() },
                             liveTools = live.parts.filter { p -> p.kind == "tool" }.mapNotNull { p -> p.name },
                             liveSeq = live.seq,
+                            plan = live.plan,
+                            toolsRunning = live.toolsRunning,
                             error = null,
                         )
                         recentEvents(chatId).filter { e -> (e.seq ?: 0) > live.seq }.fold(resumed) { state, e -> state.applyLive(e) }
@@ -608,6 +652,17 @@ class Remote(
     suspend fun answer(chatId: String, toolCallId: String, action: String, answers: List<String>?): String? = act {
         it.answer(chatId, toolCallId, action, answers)
         dropPending(chatId, toolCallId)
+    }
+
+    /** 用户开始答这一问了：让电脑撤掉自动作答。没送到就留着倒计时，下次点选项再发 */
+    fun holdQuestion(chatId: String, toolCallId: String) {
+        val api = api ?: return
+        // 电脑确认撤掉了才收起倒计时：没送到的话它到点照样会选，卡片上得一直看得到
+        scope.launch {
+            runCatching { api.answer(chatId, toolCallId, "hold", null) }.onSuccess {
+                stateOf(chatId).update { it.copy(pending = it.pending.map { p -> if (p.toolCallId == toolCallId) p.copy(autoAnswerAt = null) else p }) }
+            }
+        }
     }
 
     /** 压缩这条对话的上下文；成功后面板上的用量跟着变 */
@@ -997,15 +1052,26 @@ class Remote(
             "started" -> {
                 recentEvents(chatId).clear()
                 state.update {
-                    it.copy(running = true, liveText = "", liveTools = emptyList(), liveParts = emptyList(), liveSeq = event.seq ?: 0)
+                    it.copy(
+                        running = true,
+                        liveText = "",
+                        liveTools = emptyList(),
+                        liveParts = emptyList(),
+                        liveNote = null,
+                        plan = emptyList(),
+                        // 电脑会报工具结束才数得出来；不报就一直不知道
+                        toolsRunning = if ("toolDone" in _features.value) 0 else null,
+                        liveSeq = event.seq ?: 0,
+                    )
                 }
                 markRunning(chatId, true)
                 loadGoal(chatId)
             }
-            "text", "tool" -> {
+            "text", "tool", "tool-done" -> {
                 remember(chatId, event)
                 state.update { it.applyLive(event) }
             }
+            "progress" -> state.update { it.applyLive(event) }
             "team" -> scheduleTeamReload(chatId)
             "team-activity" -> {
                 val member = event.member ?: return
@@ -1030,12 +1096,18 @@ class Remote(
                 _alerts.tryEmit(Alert.Approval(chatId, event))
             }
             "question" -> {
-                state.update { it.copy(pending = it.pending.filterNot { p -> p.toolCallId == event.toolCallId } + event) }
-                _alerts.tryEmit(Alert.Question(chatId, event))
+                val asked = event.onLocalClock()
+                state.update { it.copy(pending = it.pending.filterNot { p -> p.toolCallId == event.toolCallId } + asked) }
+                _alerts.tryEmit(Alert.Question(chatId, asked))
+            }
+            "question-held" -> {
+                val id = event.toolCallId ?: return
+                state.update { it.copy(pending = it.pending.map { p -> if (p.toolCallId == id) p.copy(autoAnswerAt = null) else p }) }
             }
             "approval-settled", "question-settled" -> {
                 val id = event.toolCallId ?: return
-                state.update { it.copy(pending = it.pending.filterNot { p -> p.toolCallId == id }) }
+                if (event.type == "question-settled") remember(chatId, event)
+                state.update { it.applyLive(event).copy(pending = it.pending.filterNot { p -> p.toolCallId == id }) }
                 _alerts.tryEmit(Alert.Settled(chatId, id))
             }
             "done", "stopped", "error" -> {

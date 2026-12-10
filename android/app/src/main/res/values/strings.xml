@@ -41,6 +41,8 @@
     <string name="read_only">This device is view-only</string>
     <string name="live_thinking">Thinking</string>
     <string name="live_tool">Running %1$s</string>
+    <string name="live_asking">Waiting for your answer</string>
+    <string name="tools_count">%1$d tool calls</string>
     <string name="outcome_stopped">Stopped</string>
     <string name="outcome_error">Failed</string>
 
@@ -71,6 +73,9 @@
     <string name="live_title">Connected to %1$s</string>
     <string name="notify_approval">Approval needed</string>
     <string name="notify_question">Question</string>
+    <string name="question_auto">Picks the first option in %1$s</string>
+    <string name="answer_auto">Picked automatically</string>
+    <string name="answer_delegated">Left to the agent</string>
     <string name="notify_done">Finished</string>
     <string name="notify_failed">Failed</string>
 
@@ -213,4 +218,12 @@
     <string name="update_checking">Checking</string>
     <string name="update_latest">Up to date</string>
     <string name="update_check_failed">Couldn’t check</string>
+    <string name="workstation_check">Check project</string>
+    <string name="workstation_publish">Publish build</string>
+    <string name="workstation_history">Source history</string>
+    <string name="workstation_play">Play now</string>
+    <string name="workstation_play_recent">Play last build</string>
+    <string name="workstation_build_ready">Playtest published</string>
+    <string name="workstation_source_revision">Source %1$s</string>
+    <string name="playtest_no_browser">Install a web browser to play this build.</string>
 </resources>

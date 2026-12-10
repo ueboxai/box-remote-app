@@ -101,6 +101,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -431,6 +432,16 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                     exit = fadeOut() + shrinkVertically(),
                 ) { LinkBadge(link) }
             }
+            val lastRelease = remember(chatId, state.messages) {
+                state.messages.asReversed().firstNotNullOfOrNull { PlaytestReceipt.from(chatId, it) }
+            }
+            lastRelease?.let { release ->
+                TextButton(onClick = { release.open(context) }) {
+                    Icon(RbIcons.Play, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.workstation_play_recent))
+                }
+            }
             settingsButton?.invoke()
         }
         // 内容滚到顶栏底下时出一条细线
@@ -466,7 +477,11 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                                 }
                             }
                         } else {
-                            QuestionCard(pending, canOperate) { action, answers ->
+                            QuestionCard(
+                                pending,
+                                canOperate,
+                                onHold = { chatId?.let { remote.holdQuestion(it, pending.toolCallId.orEmpty()) } },
+                            ) { action, answers ->
                                 scope.launch {
                                     describe(remote.answer(chatId ?: return@launch, pending.toolCallId.orEmpty(), action, answers))
                                         ?.let { toast = it }
@@ -477,7 +492,16 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 }
                 if (state.running) {
                     item(key = "live") {
-                        LiveBlock(state.liveParts, Modifier.animateItem(), team = state.team, teamFeed = state.teamFeed)
+                        LiveBlock(
+                            state.liveParts,
+                            Modifier.animateItem(),
+                            team = state.team,
+                            teamFeed = state.teamFeed,
+                            note = state.liveNote,
+                            asking = state.pending.any { it.type == "question" },
+                            plan = state.plan,
+                            idle = state.toolsRunning == 0,
+                        )
                     }
                 }
                 items(state.messages.reversed(), key = { it.id }) { message ->
@@ -541,6 +565,26 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
         }
 
         if (canOperate) {
+            if (chatId?.startsWith("workstation-") == true && canOperate) {
+                Row {
+                    listOf(
+                        R.string.workstation_check to "/检查",
+                        R.string.workstation_publish to "/发布试玩",
+                        R.string.workstation_history to "/源码历史",
+                    ).forEach { (label, command) ->
+                        TextButton(enabled = !sending && !state.running, onClick = {
+                            sending = true
+                            scope.launch {
+                                try {
+                                    remote.send(chatId, command, emptyList())?.let { toast = describe(it) }
+                                } finally {
+                                    sending = false
+                                }
+                            }
+                        }) { Text(stringResource(label)) }
+                    }
+                }
+            }
             Composer(
                 leading = {
                     Box(
@@ -709,10 +753,24 @@ private fun MessageItem(
         }
     } else {
         Column(modifier.fillMaxWidth()) {
-            if (message.timeline.isNotEmpty()) {
+            val release = remember(chatId, message.text, message.role) { PlaytestReceipt.from(chatId, message) }
+            if (release != null) {
+                val context = LocalContext.current
+                Text(stringResource(R.string.workstation_build_ready), style = MaterialTheme.typography.titleMedium, color = colors.text)
+                release.revision?.let {
+                    Text(stringResource(R.string.workstation_source_revision, it), color = colors.textMuted,
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                RbButton(stringResource(R.string.workstation_play), { release.open(context) },
+                    modifier = Modifier.padding(top = 8.dp), icon = RbIcons.Play)
+            } else if (message.timeline.isNotEmpty()) {
                 Timeline(message.timeline, onLink = actions.linkHandler(message))
+                // 老版本电脑给的时间线里可能没有正文
+                if (message.text.isNotBlank() && message.timeline.none { it.kind == "text" }) {
+                    Markdown(message.text, onLink = actions.linkHandler(message))
+                }
             } else {
-                ToolRow(message.tools)
+                ToolRow(remember(message.tools) { message.tools.map { TimelineItem("tool", name = it) } })
                 if (message.text.isNotBlank()) {
                     Markdown(message.text, onLink = actions.linkHandler(message))
                 }
@@ -852,8 +910,64 @@ private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ToolRow(tools: List<String>) {
-    if (tools.isEmpty()) return
+private fun ToolRow(items: List<TimelineItem>) {
+    if (items.isEmpty()) return
+    val tools = remember(items) { items.map { it.name.orEmpty() } }
+    // 调得多了收成一行，点开再看是哪些
+    val foldable = tools.size > TOOLS_SHOWN
+    var open by remember { mutableStateOf(false) }
+    if (foldable) {
+        val colors = Rb.colors
+        Row(
+            Modifier
+                .padding(bottom = 10.dp)
+                .clip(RoundedCornerShape(50))
+                .background(colors.raised)
+                .pressable { open = !open }
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(RbIcons.Tool, null, Modifier.size(12.dp), tint = colors.textSecondary)
+            Spacer(Modifier.width(5.dp))
+            Text(
+                stringResource(R.string.tools_count, tools.size),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.width(3.dp))
+            Icon(
+                RbIcons.ChevronDown,
+                null,
+                Modifier.size(14.dp).rotate(if (open) 180f else 0f),
+                tint = colors.textMuted,
+            )
+        }
+        if (!open) return
+    }
+    // 电脑说了每一步对什么做的：一步一行。没说就只有名字，摆成一排
+    if (items.any { !it.target.isNullOrBlank() }) {
+        Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items.forEach { item ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.name.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Rb.colors.textSecondary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        item.target.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Rb.colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        return
+    }
     // 同名工具连着调多次时合并成「名字 ×3」
     val grouped = remember(tools) {
         tools.fold(mutableListOf<Pair<String, Int>>()) { acc, name ->
@@ -876,6 +990,12 @@ private fun LiveBlock(
     modifier: Modifier = Modifier,
     team: ai.uebox.rebox.data.RemoteTeam? = null,
     teamFeed: List<ai.uebox.rebox.data.TeamLine> = emptyList(),
+    note: String? = null,
+    /** 有提问在等用户回答 */
+    asking: Boolean = false,
+    plan: List<ai.uebox.rebox.data.PlanItem> = emptyList(),
+    /** 电脑说工具都跑完了：模型在想下一步 */
+    idle: Boolean = false,
 ) {
     val colors = Rb.colors
     val caret = rememberInfiniteTransition(label = "caret").animateFloat(
@@ -900,27 +1020,50 @@ private fun LiveBlock(
     val last = visible.lastOrNull()
     Column(modifier.fillMaxWidth()) {
         if (visible.isNotEmpty()) Timeline(visible, caretAlpha = if (last?.kind == "text") caret.value else null)
+        if (plan.isNotEmpty()) PlanList(plan, Modifier.padding(top = if (visible.isEmpty()) 0.dp else 12.dp))
         // 团队在干活：说每个人在做什么，比「正在思考」有用得多
         val teamActive = team != null && (teamFeed.isNotEmpty() || team.members.any { it.status == "working" })
         if (teamActive) {
             TeamLiveFeed(team, teamFeed, Modifier.padding(top = if (parts.isEmpty()) 0.dp else 14.dp))
         } else if (last?.kind != "text") {
             Row(
-                Modifier.padding(top = if (parts.isEmpty()) 0.dp else 12.dp),
+                Modifier.padding(top = if (parts.isEmpty() && plan.isEmpty()) 0.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BrandMark(16.dp, breathe = true)
                 Spacer(Modifier.width(10.dp))
+                val tool = last?.takeIf { it.kind == "tool" }?.name
                 Text(
-                    parts.lastOrNull { it.kind == "tool" }?.takeIf { last?.kind == "tool" }?.name
-                        ?.let { stringResource(R.string.live_tool, it) } ?: stringResource(R.string.live_thinking),
+                    when {
+                        tool == null || (idle && !asking) -> stringResource(R.string.live_thinking)
+                        // 提问答完（或电脑到点自动选了）之后没有别的信号，不能还写着在运行它
+                        tool == ASK_TOOL -> stringResource(if (asking) R.string.live_asking else R.string.live_thinking)
+                        else -> stringResource(R.string.live_tool, tool)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textMuted,
+                )
+            }
+            val detail = (note ?: last?.target).takeIf { last?.kind == "tool" && last.name != ASK_TOOL && !idle }
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 26.dp, top = 4.dp),
                 )
             }
         }
     }
 }
+
+/** 一排最多直接摆这么多个工具，再多就收起来 */
+private const val TOOLS_SHOWN = 6
+
+/** GDBox、UEBox 向用户提问的那个工具 */
+private const val ASK_TOOL = "ask_user"
 
 /** 只放出前 [chars] 个正文字符；正文没放完时，后面的工具和插话也先不画 */
 private fun List<TimelineItem>.revealed(chars: Int): List<TimelineItem> {
@@ -957,12 +1100,72 @@ private fun Timeline(items: List<TimelineItem>, caretAlpha: Float? = null, onLin
         groups.forEachIndexed { index, group ->
             val first = group.first()
             when (first.kind) {
-                "tool" -> ToolRow(group.map { it.name.orEmpty() })
+                "tool" -> ToolRow(group)
+                "answer" -> AnswerBlock(first)
                 "steer" -> SteerBubble(first.text.orEmpty())
                 else -> Markdown(
                     first.text.orEmpty(),
                     caretAlpha = if (index == groups.lastIndex) caretAlpha else null,
                     onLink = onLink,
+                )
+            }
+        }
+    }
+}
+
+/** Agent 列的步骤：做完的打勾，正在做的那步用正文色 */
+@Composable
+private fun PlanList(plan: List<ai.uebox.rebox.data.PlanItem>, modifier: Modifier = Modifier) {
+    val colors = Rb.colors
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        plan.forEach { item ->
+            val current = item.status == "in_progress"
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                    if (item.status == "completed") {
+                        Icon(RbIcons.Check, null, Modifier.size(14.dp), tint = colors.textMuted)
+                    } else {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .then(if (current) Modifier.background(colors.text) else Modifier.border(1.dp, colors.borderStrong, CircleShape)),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    item.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (current) colors.text else colors.textMuted,
+                )
+            }
+        }
+    }
+}
+
+/** 一次提问答成了什么 */
+@Composable
+private fun AnswerBlock(item: TimelineItem) {
+    val colors = Rb.colors
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, colors.border, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (item.auto) Pill(stringResource(R.string.answer_auto))
+        item.answers.forEach { line ->
+            Row {
+                Text(line.header, style = MaterialTheme.typography.bodyMedium, color = colors.textMuted)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    line.text.ifBlank { stringResource(R.string.answer_delegated) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.text,
                 )
             }
         }
@@ -1036,12 +1239,36 @@ private fun ApprovalCard(event: RunEvent, canOperate: Boolean, onVerdict: (Strin
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuestionCard(event: RunEvent, canOperate: Boolean, onAnswer: (String, List<String>?) -> Unit) {
+private fun QuestionCard(
+    event: RunEvent,
+    canOperate: Boolean,
+    onHold: () -> Unit = {},
+    onAnswer: (String, List<String>?) -> Unit,
+) {
     val colors = Rb.colors
     val picked = remember(event.toolCallId) { event.questions.map { mutableStateListOf<String>() } }
     var busy by remember { mutableStateOf(false) }
+    // 全部权限档下电脑到点会自己选第一项：剩多久要让人看得到
+    val deadline = event.autoAnswerAt
+    var left by remember(deadline) { mutableStateOf(deadline?.let { ((it - System.currentTimeMillis()) / 1000).coerceAtLeast(0) }) }
+    LaunchedEffect(deadline) {
+        while (deadline != null) {
+            left = ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+            delay(1_000)
+        }
+    }
     CardFrame(accent = colors.text) {
-        Pill(stringResource(R.string.notify_question))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Pill(stringResource(R.string.notify_question))
+            left?.let {
+                Spacer(Modifier.width(8.dp))
+                Pill(
+                    stringResource(R.string.question_auto, "%d:%02d".format(it / 60, it % 60)),
+                    tint = colors.warning,
+                    background = colors.warningTint,
+                )
+            }
+        }
         event.questions.forEachIndexed { index, question ->
             Spacer(Modifier.height(14.dp))
             Text(question.question, style = MaterialTheme.typography.titleMedium, color = colors.text)
@@ -1055,6 +1282,7 @@ private fun QuestionCard(event: RunEvent, canOperate: Boolean, onAnswer: (String
                             .background(if (selected) colors.inverse else colors.raised)
                             .border(1.dp, if (selected) colors.inverse else colors.border, RoundedCornerShape(12.dp))
                             .pressable(enabled = canOperate && !busy) {
+                                if (deadline != null) onHold()
                                 val list = picked[index]
                                 if (question.multiSelect) {
                                     if (selected) list.remove(option.label) else list.add(option.label)

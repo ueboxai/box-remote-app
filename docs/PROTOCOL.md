@@ -191,6 +191,21 @@ while the chat is running: the turn so far, in order. The half-written assistant
 left out of `messages` then, since it lags behind. Live `text` and `tool` events carry the same
 `seq`, so after a reconnect a client starts from `live` and skips events with `seq` at or below it.
 
+Each item of `parts` (a reply's `timeline` uses the same kinds, plus `steer` for text the user
+added mid-run):
+
+- `{ "kind": "text", "text" }`: assistant text.
+- `{ "kind": "tool", "name", "target"? }`: a tool call. `target` is what it acted on (a file, a
+  command, a URL), one line at most.
+- `{ "kind": "answer", "answers": [{ "header", "text" }], "auto"? }`: the result of a question, one
+  entry per question. An empty `text` means that question was left to the agent; `auto` means nobody
+  answered and the host picked the recommended options when the countdown ran out.
+
+`live` may also carry `toolsRunning` (how many tools have not finished; `0` means the model is
+deciding its next step) and `plan` (the agent's steps: `[{ "content", "status" }]`, `status` is
+`pending`, `in_progress` or `completed`). A reply has `timeline` only when it contains steered text
+or an answered question.
+
 With feature `goal`, `GET /rc/chats/<id>/goal` returns `{ "objective", "settled" }` for the goal set
 with `/goal`, or `404` when there is none. Clients re-read it when a turn starts and ends.
 
@@ -214,7 +229,8 @@ collapsed into `{ "kind": "gap", "count" }`.
 - `verdict`: `approve`, `always` (approve for the rest of this chat) or `reject`.
 - `action`: `accept` (with `answers`: one free-text string per question, in order; for a
   multi-select question the client joins the chosen labels, Rebox uses `、`), `decline` (let the
-  agent decide) or `cancel` (stop asking).
+  agent decide), `cancel` (stop asking) or `hold` (the user started answering, so cancel the
+  automatic answer for this question; older hosts reply `400`, which the client can ignore).
 - Success: `200 { "ok": true }`.
 - The host couldn't do it: `409 { "ok": false, "error": "<code>" }`. Known codes: `busy` (the chat
   is already running), `offline` / `noWindow` / `timeout` (the desktop UI didn't respond). Treat
@@ -356,21 +372,37 @@ and `team-activity` for every step a member takes. Team runs never ask for tool 
 | ------------------ | ------------------------------------------------ | ---------------------------------------- |
 | `started`          |                                                  | A run started                            |
 | `text`             | `text`                                           | Assistant text delta; append in order    |
-| `tool`             | `toolName`                                       | A tool call started                      |
+| `tool`             | `toolName`, `target`?                            | A tool call started                      |
+| `tool-done`        | `toolName`, `plan`?                              | That tool call finished                  |
 | `report`           | `status` (`running`/`done`/`blocked`), `message` | The agent reported progress in words     |
 | `progress`         | `toolName`, `text`                               | One progress line from a long tool       |
 | `team`             |                                                  | Team state changed; re-read `/team`      |
 | `team-activity`    | `member`, `text`, `at`                           | A team member just did something         |
 | `approval`         | `toolCallId`, `toolName`, `risk`, `allowAlways`  | Waiting for the user to approve          |
 | `approval-settled` | `toolCallId`                                     | That approval was answered or timed out  |
-| `question`         | `toolCallId`, `questions[]`                      | The agent asked the user something       |
-| `question-settled` | `toolCallId`                                     | That question was answered or cancelled  |
+| `question`         | `toolCallId`, `questions[]`, `autoAnswerAt`?     | The agent asked the user something       |
+| `question-held`    | `toolCallId`                                     | That question no longer answers itself   |
+| `question-settled` | `toolCallId`, `action`?, `answered`?, `auto`?    | That question was answered or cancelled  |
 | `done`             |                                                  | The run finished                         |
 | `stopped`          |                                                  | The run was stopped                      |
 | `error`            | `message`                                        | The run failed                           |
 | `released`         |                                                  | The chat can take a new message          |
 
 `questions[]` items: `{ "header", "question", "multiSelect", "options": [{ "label", "description" }] }`.
+
+- `autoAnswerAt` (Unix milliseconds): if nobody has answered by then, the host continues with the
+  first option of each question. Only present when the approval mode is `yolo`. It comes with `now`,
+  the host's own time when it sent the event: the two clocks may disagree, so clients work out the
+  time left as `autoAnswerAt - now`. Clients show a
+  countdown and send `hold` as soon as the user touches the card; after `question-held` they stop
+  counting.
+- On `question-settled`, `action` is `accept`, `decline` or `cancel`; `answered` is the result per
+  question, `[{ "header", "text" }]`; `auto` means the host picked when the countdown ran out.
+  Clients keep it on the turn's timeline.
+- A host that sends `tool-done` lists `toolDone` in `features`. Without it a client cannot tell
+  when a tool has finished.
+- `plan` on `tool-done` is only sent when `update_plan` finishes and is the whole list at that
+  moment. `tool-done` shares the `seq` numbering with `tool`.
 
 After `done`, `stopped` or `error`, reload the chat with `GET /rc/chats/<id>` to get the final
 messages. Approvals and questions still waiting are also returned in `pending`, so a client that

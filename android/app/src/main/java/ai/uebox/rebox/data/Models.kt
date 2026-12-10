@@ -91,9 +91,27 @@ data class ChatMessage(
     val isUser: Boolean get() = role == "user"
 }
 
-/** 回复时间线上的一项：`text`（正文）、`tool`（工具名在 [name]）、`steer`（用户插进来的话） */
+/**
+ * 回复时间线上的一项：`text`（正文）、`tool`（工具名在 [name]，对什么做的在 [target]）、
+ * `steer`（用户插进来的话）、`answer`（一次提问的结果在 [answers]，[auto] 是电脑到点自动选的）
+ */
 @Serializable
-data class TimelineItem(val kind: String, val text: String? = null, val name: String? = null)
+data class TimelineItem(
+    val kind: String,
+    val text: String? = null,
+    val name: String? = null,
+    val target: String? = null,
+    val answers: List<AnswerLine> = emptyList(),
+    val auto: Boolean = false,
+)
+
+/** 一次提问里一问的结果。[text] 为空：这一问交给 Agent 定了 */
+@Serializable
+data class AnswerLine(val header: String = "", val text: String = "")
+
+/** Agent 列的一步。`status`：pending / in_progress / completed */
+@Serializable
+data class PlanItem(val content: String, val status: String = "pending")
 
 @Serializable
 data class SendResult(val ok: Boolean = true, val data: SendData? = null)
@@ -202,6 +220,17 @@ data class RunEvent(
     /** `team-activity`：哪个队员、什么时候 */
     val member: String? = null,
     val at: Long? = null,
+    /** `tool`：对什么做的 */
+    val target: String? = null,
+    /** `tool-done`：`update_plan` 跑完时的整张清单 */
+    val plan: List<PlanItem>? = null,
+    /** `question`：到这个时刻（毫秒）没人答，电脑就按第一个选项继续 */
+    val autoAnswerAt: Long? = null,
+    /** 电脑发出这条时它自己的时间；和 [autoAnswerAt] 一起算还剩多久 */
+    val now: Long? = null,
+    /** `question-settled`：每一问的结果；[auto] 是到点自动选的 */
+    val answered: List<AnswerLine> = emptyList(),
+    val auto: Boolean = false,
     /** 这一轮里的序号；和读对话时给的 [LiveTurn.seq] 对上，重连后不重复、不漏 */
     val seq: Long? = null,
 )
@@ -218,7 +247,13 @@ data class ChatDetailResponse(
 )
 
 @Serializable
-data class LiveTurn(val seq: Long = 0, val parts: List<TimelineItem> = emptyList())
+data class LiveTurn(
+    val seq: Long = 0,
+    val parts: List<TimelineItem> = emptyList(),
+    /** 还没跑完的工具个数；老版本电脑不报是 null */
+    val toolsRunning: Int? = null,
+    val plan: List<PlanItem> = emptyList(),
+)
 
 @Serializable
 data class PairResponse(

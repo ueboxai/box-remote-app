@@ -41,6 +41,8 @@
     <string name="read_only">这台设备只能查看</string>
     <string name="live_thinking">思考中</string>
     <string name="live_tool">正在运行 %1$s</string>
+    <string name="live_asking">等你回答</string>
+    <string name="tools_count">%1$d 次工具调用</string>
     <string name="outcome_stopped">已停止</string>
     <string name="outcome_error">出错</string>
 
@@ -71,6 +73,9 @@
     <string name="live_title">已连接 %1$s</string>
     <string name="notify_approval">需要审批</string>
     <string name="notify_question">需要回答</string>
+    <string name="question_auto">%1$s 后自动选第一项</string>
+    <string name="answer_auto">自动选的</string>
+    <string name="answer_delegated">交给 AI 定</string>
     <string name="notify_done">已完成</string>
     <string name="notify_failed">出错了</string>
 
@@ -211,4 +216,12 @@
     <string name="update_checking">正在检查</string>
     <string name="update_latest">已是最新版本</string>
     <string name="update_check_failed">检查失败</string>
+    <string name="workstation_check">检查工程</string>
+    <string name="workstation_publish">发布试玩</string>
+    <string name="workstation_history">源码历史</string>
+    <string name="workstation_play">立即试玩</string>
+    <string name="workstation_play_recent">试玩</string>
+    <string name="workstation_build_ready">试玩已发布</string>
+    <string name="workstation_source_revision">源码 %1$s</string>
+    <string name="playtest_no_browser">请先安装能打开网页的浏览器，再点试玩。</string>
 </resources>
