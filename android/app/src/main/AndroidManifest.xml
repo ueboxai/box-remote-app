@@ -55,11 +55,15 @@
             </intent-filter>
         </activity>
 
-        <!-- 试玩全屏：跟着手机转，转屏不重载游戏；连点不叠两个 -->
+        <!--
+          试玩全屏：跟着手机转，转屏不重载游戏；连点不叠两个。
+          单独一个任务：MainActivity 是 singleTask，同一任务里切出去再点图标会把游戏清掉
+        -->
         <activity
             android:name=".ui.play.PlayActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:taskAffinity="ai.uebox.rebox.play"
             android:theme="@style/Theme.Rebox.Play"
             android:screenOrientation="fullSensor"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />

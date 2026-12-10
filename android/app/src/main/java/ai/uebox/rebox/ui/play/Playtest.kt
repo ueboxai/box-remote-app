@@ -33,7 +33,9 @@ object Playtest {
         gdboxLink.findAll(text).map { it.value.removeSuffix("/") + "/" }.distinct().singleOrNull()
 
     fun open(context: Context, url: String) {
-        context.startActivity(Intent(context, PlayActivity::class.java).setData(Uri.parse(url)))
+        context.startActivity(
+            Intent(context, PlayActivity::class.java).setData(Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 }
 
