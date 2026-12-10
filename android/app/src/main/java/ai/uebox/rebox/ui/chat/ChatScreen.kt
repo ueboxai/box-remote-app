@@ -238,9 +238,8 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 }
             }
         },
-        openWeb = { url ->
-            if (Playtest.isPlaytestUrl(url)) Playtest.open(context, url) else runCatching { uriHandler.openUri(url) }
-        },
+        // 试玩链接由 PlaytestLinks 接到 Rebox 里打开
+        openWeb = { url -> runCatching { uriHandler.openUri(url) } },
         copy = { text ->
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .setPrimaryClip(ClipData.newPlainText("message", text))
@@ -1262,10 +1261,13 @@ private fun QuestionCard(
     val deadline = event.autoAnswerAt
     var left by remember(deadline) { mutableStateOf(deadline?.let { ((it - System.currentTimeMillis()) / 1000).coerceAtLeast(0) }) }
     LaunchedEffect(deadline) {
-        while (deadline != null) {
-            left = ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-            delay(1_000)
-        }
+        if (deadline == null) return@LaunchedEffect
+        // 到 0 就停：之后等电脑发 question-settled 撤卡片
+        do {
+            val remaining = ((deadline - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
+            left = remaining
+            if (remaining > 0) delay(1_000)
+        } while (remaining > 0)
     }
     CardFrame(accent = colors.text) {
         Row(verticalAlignment = Alignment.CenterVertically) {

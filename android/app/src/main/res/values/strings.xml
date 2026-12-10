@@ -228,5 +228,7 @@
     <string name="playtest_no_browser">Install a web browser to play this build.</string>
     <string name="play_back_again">Press back again to exit</string>
     <string name="play_load_failed">The playtest failed to load. Check your connection and try again.</string>
-    <string name="play_crashed">The game ran out of memory and was closed</string>
+    <string name="play_crashed">The game crashed and was closed</string>
+    <string name="play_killed">The game ran out of memory and was closed</string>
+    <string name="play_gone">This playtest is no longer available</string>
 </resources>

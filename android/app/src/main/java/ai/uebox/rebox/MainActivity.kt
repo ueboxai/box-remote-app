@@ -4,6 +4,7 @@ import ai.uebox.rebox.ui.chat.ChatScreen
 import ai.uebox.rebox.ui.chats.ChatListScreen
 import ai.uebox.rebox.ui.pair.PairScreen
 import ai.uebox.rebox.ui.pair.ScanScreen
+import ai.uebox.rebox.ui.play.PlaytestLinks
 import ai.uebox.rebox.ui.settings.SettingsScreen
 import ai.uebox.rebox.ui.theme.Rb
 import ai.uebox.rebox.ui.components.InstallWhenReady
@@ -61,15 +62,17 @@ class MainActivity : ComponentActivity() {
         readIntent(intent)
         setContent {
             ReboxTheme {
-                Box(Modifier.fillMaxSize().background(Rb.colors.page)) {
-                    InstallWhenReady()
-                    AppNav(
-                        pendingChat = pendingChat,
-                        sharedLink = sharedLink,
-                        consumeChat = { pendingChat = null },
-                        consumeLink = { sharedLink = null },
-                        askNotifications = ::askNotifications,
-                    )
+                PlaytestLinks {
+                    Box(Modifier.fillMaxSize().background(Rb.colors.page)) {
+                        InstallWhenReady()
+                        AppNav(
+                            pendingChat = pendingChat,
+                            sharedLink = sharedLink,
+                            consumeChat = { pendingChat = null },
+                            consumeLink = { sharedLink = null },
+                            askNotifications = ::askNotifications,
+                        )
+                    }
                 }
             }
         }
