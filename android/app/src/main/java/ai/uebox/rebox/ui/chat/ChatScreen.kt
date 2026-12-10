@@ -1,5 +1,7 @@
 package ai.uebox.rebox.ui.chat
 
+import ai.uebox.rebox.ui.play.Playtest
+
 import ai.uebox.rebox.data.OutputRef
 import ai.uebox.rebox.core.SaveTarget
 import kotlinx.coroutines.delay
@@ -236,7 +238,9 @@ fun ChatScreen(chatId: String?, onBack: () -> Unit, onCreated: (String) -> Unit)
                 }
             }
         },
-        openWeb = { url -> runCatching { uriHandler.openUri(url) } },
+        openWeb = { url ->
+            if (Playtest.isPlaytestUrl(url)) Playtest.open(context, url) else runCatching { uriHandler.openUri(url) }
+        },
         copy = { text ->
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .setPrimaryClip(ClipData.newPlainText("message", text))
@@ -774,6 +778,12 @@ private fun MessageItem(
                 if (message.text.isNotBlank()) {
                     Markdown(message.text, onLink = actions.linkHandler(message))
                 }
+            }
+            val playtest = remember(message.text) { if (release == null) Playtest.linkIn(message.text) else null }
+            if (playtest != null) {
+                val context = LocalContext.current
+                RbButton(stringResource(R.string.workstation_play), { Playtest.open(context, playtest) },
+                    modifier = Modifier.padding(top = 8.dp), icon = RbIcons.Play)
             }
             if (chatId != null && message.media.isNotEmpty()) {
                 MediaStrip(chatId, message.media, Modifier.padding(top = 12.dp))

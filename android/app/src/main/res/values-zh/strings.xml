@@ -224,4 +224,7 @@
     <string name="workstation_build_ready">试玩已发布</string>
     <string name="workstation_source_revision">源码 %1$s</string>
     <string name="playtest_no_browser">请先安装能打开网页的浏览器，再点试玩。</string>
+    <string name="play_back_again">再按一次退出</string>
+    <string name="play_load_failed">试玩打不开，请检查网络后重试</string>
+    <string name="play_crashed">游戏占用内存太多，被系统关掉了</string>
 </resources>

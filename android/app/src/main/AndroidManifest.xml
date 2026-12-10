@@ -55,6 +55,14 @@
             </intent-filter>
         </activity>
 
+        <!-- 试玩全屏：跟着手机转，转屏不重载游戏 -->
+        <activity
+            android:name=".ui.play.PlayActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Rebox.Play"
+            android:screenOrientation="fullSensor"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />
+
         <service
             android:name=".service.LiveService"
             android:exported="false"

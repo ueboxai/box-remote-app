@@ -1,29 +1,15 @@
 package ai.uebox.rebox.ui.chat
 
 import ai.uebox.rebox.data.ChatMessage
-import ai.uebox.rebox.R
-import android.content.ActivityNotFoundException
+import ai.uebox.rebox.ui.play.Playtest
 import android.content.Context
-import android.net.Uri
-import android.widget.Toast
-import androidx.browser.customtabs.CustomTabsIntent
 
 private const val UUID_PATTERN = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 private val gameUrl = Regex("https://play-($UUID_PATTERN)\\.uebox\\.ai/v/$UUID_PATTERN/index\\.html")
 private val revisionLine = Regex("源码 ([0-9a-f]{12,64})")
 
 internal class PlaytestReceipt private constructor(val url: String, val revision: String?) {
-    fun open(context: Context) {
-        try {
-            CustomTabsIntent.Builder()
-                .setShowTitle(true)
-                .setShareState(CustomTabsIntent.SHARE_STATE_ON)
-                .build()
-                .launchUrl(context, Uri.parse(url))
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, R.string.playtest_no_browser, Toast.LENGTH_LONG).show()
-        }
-    }
+    fun open(context: Context) = Playtest.open(context, url)
 
     companion object {
         fun from(chatId: String?, message: ChatMessage): PlaytestReceipt? {

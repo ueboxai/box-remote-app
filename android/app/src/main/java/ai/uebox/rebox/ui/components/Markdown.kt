@@ -134,7 +134,12 @@ private fun stripImages(source: String): String = IMAGE.replace(source) { m ->
     }
 }
 
-private val INLINE = Regex("""(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+]\([^)\s]+\))""")
+private val INLINE =
+    Regex("""(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(\[[^\]]+]\([^)\s]+\))|(https?://[^\s<>()\[\]（）「」，。；：！？、"'`]+)""")
+
+/** 直接写出来的网址末尾常跟着英文标点，不算网址的一部分 */
+private const val URL_TAIL = ".,;:!?"
+
 
 private fun inline(text: String, codeBg: Color, linkColor: Color, onLink: ((String) -> Unit)?): AnnotatedString = buildAnnotatedString {
     var last = 0
@@ -147,6 +152,16 @@ private fun inline(text: String, codeBg: Color, linkColor: Color, onLink: ((Stri
             ) { append(" ${token.trim('`')} ") }
             token.startsWith("**") -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(token.removeSurrounding("**")) }
             token.startsWith("*") -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(token.removeSurrounding("*")) }
+            token.startsWith("http") -> {
+                val url = token.trimEnd { it in URL_TAIL }
+                val styles = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
+                if (onLink != null) {
+                    withLink(LinkAnnotation.Clickable(url, styles) { onLink(url) }) { append(url) }
+                } else {
+                    withLink(LinkAnnotation.Url(url, styles)) { append(url) }
+                }
+                append(token.substring(url.length))
+            }
             else -> {
                 val label = token.substringAfter('[').substringBefore("](")
                 val url = token.substringAfter("](").removeSuffix(")")

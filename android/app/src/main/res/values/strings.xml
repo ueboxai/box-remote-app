@@ -226,4 +226,7 @@
     <string name="workstation_build_ready">Playtest published</string>
     <string name="workstation_source_revision">Source %1$s</string>
     <string name="playtest_no_browser">Install a web browser to play this build.</string>
+    <string name="play_back_again">Press back again to exit</string>
+    <string name="play_load_failed">The playtest failed to load. Check your connection and try again.</string>
+    <string name="play_crashed">The game ran out of memory and was closed</string>
 </resources>
